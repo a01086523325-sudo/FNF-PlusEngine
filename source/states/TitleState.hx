@@ -7,6 +7,8 @@ import flixel.graphics.FlxGraphic;
 import flixel.graphics.frames.FlxFrame;
 import flixel.group.FlxGroup;
 import flixel.input.gamepad.FlxGamepad;
+import flixel.text.FlxText;
+import flixel.util.FlxColor;
 import objects.VideoSprite;
 import openfl.utils.AssetType;
 import shaders.ColorSwap;
@@ -51,7 +53,7 @@ class TitleState extends MusicBeatState
 	public var credTextShit:Alphabet;
 	public var ngSpr:FlxSprite;
 
-	public var titleTextColors:Array<FlxColor> = [0xFF33FFFF, 0xFF3333CC];
+	public var titleTextColors:Array<FlxColor> = [0xFFFF7018, 0xFFD61C24]; // 에반게리온 풍: 주황 ↔ 붉은색
 	public var titleTextAlphas:Array<Float> = [1, .64];
 
 	public var curWacky:Array<String> = [];
@@ -71,12 +73,14 @@ class TitleState extends MusicBeatState
 	var introVideo:VideoSprite;
 	var waitingForIntroVideo:Bool = false;
 
+	function isKorean():Bool
+	{
+		return ClientPrefs.data.language != null && ClientPrefs.data.language.toLowerCase().indexOf('ko') != -1;
+	}
+
 	override public function create():Void
 	{
 		#if MODS_ALLOWED
-		// TitleState can be reached after the mod browser, a reset or a launcher.
-		// Resolve its asset context here instead of depending on the previous
-		// state having done it in the correct order.
 		Mods.loadTopMod();
 		var modContext:String = Mods.currentModDirectory + '|' + Mods.getGlobalMods().join('|');
 		if (loadedModContext != modContext)
@@ -145,7 +149,7 @@ class TitleState extends MusicBeatState
 		#else
 		if (FlxG.save.data.flashing == null && !FlashingState.leftState)
 		{
-			controls.isInSubstate = false; // idfk what's wrong
+			controls.isInSubstate = false;
 			FlxTransitionableState.skipNextTransIn = true;
 			FlxTransitionableState.skipNextTransOut = true;
 			MusicBeatState.switchState(backend.ScriptableState.tryCreate('FlashingState', new FlashingState()));
@@ -203,9 +207,6 @@ class TitleState extends MusicBeatState
 		introVideo = null;
 		if (video != null)
 		{
-			// VideoSprite owns the media teardown after it calls this callback.
-			// Destroying it here races the skip/end callback and can leave hxvlc
-			// trying to build a frame from an already disposed bitmap.
 			remove(video, false);
 		}
 		startIntro();
@@ -239,7 +240,8 @@ class TitleState extends MusicBeatState
 		Conductor.bpm = musicBPM;
 
 		logoBl = new FlxSprite(logoPosition.x, logoPosition.y);
-		logoBl.frames = Paths.getSparrowAtlas('logoBumpin');
+		var logoName:String = isKorean() ? 'logoBumpin_kr' : 'logoBumpin';
+		logoBl.frames = Paths.getSparrowAtlas(logoName);
 		logoBl.antialiasing = ClientPrefs.data.antialiasing;
 
 		logoBl.animation.addByPrefix('bump', 'logo bumpin', 24, false);
@@ -306,8 +308,6 @@ class TitleState extends MusicBeatState
 			ngSpr.loadGraphic(newgroundsLogo);
 		else
 		{
-			// A disabled mod can leave a stale asset cache during the restart.
-			// The intro must remain runnable even if the optional logo was evicted.
 			trace('[WARN] Missing newgrounds_logo; continuing title intro without it.');
 			ngSpr.makeGraphic(1, 1, FlxColor.TRANSPARENT);
 		}
@@ -318,8 +318,8 @@ class TitleState extends MusicBeatState
 		ngSpr.antialiasing = ClientPrefs.data.antialiasing;
 
 		add(gfDance);
-		add(logoBl); // FNF Logo
-		add(titleText); // "Press Enter to Begin" text
+		add(logoBl);
+		add(titleText);
 		add(credGroup);
 		add(ngSpr);
 
@@ -328,13 +328,10 @@ class TitleState extends MusicBeatState
 		else
 		{
 			initialized = true;
-			forceShowIntro = false; // Resetear después de usarla
+			forceShowIntro = false;
 		}
-
-		// credGroup.add(credTextShit);
 	}
 
-	// JSON data
 	var characterImage:String = 'gfDanceTitle';
 	var animationName:String = 'gfDance';
 
@@ -387,13 +384,12 @@ class TitleState extends MusicBeatState
 			else
 				trace('[WARN] No Title JSON detected, using default values.');
 		}
-		// else trace('[WARN] No Title JSON detected, using default values.');
 	}
 
 	function easterEggData()
 	{
 		if (FlxG.save.data.psychDevsEasterEgg == null)
-			FlxG.save.data.psychDevsEasterEgg = ''; // Crash prevention
+			FlxG.save.data.psychDevsEasterEgg = '';
 		var easterEgg:String = FlxG.save.data.psychDevsEasterEgg;
 		switch (easterEgg.toUpperCase())
 		{
@@ -428,20 +424,19 @@ class TitleState extends MusicBeatState
 
 	function getIntroTextShit():Array<Array<String>>
 	{
-		#if TRANSLATIONS_ALLOWED
-		var localizedIntros:Array<Array<String>> = Language.getLocalizedIntroTexts();
-		if (localizedIntros != null && localizedIntros.length > 0)
-		{
-			return localizedIntros;
-		}
-		#end
-
 		var firstArray:Array<String> = [];
 		#if MODS_ALLOWED
-		firstArray = Mods.mergeAllTextsNamed('data/introText.txt');
+		var introFile:String = (isKorean() && Paths.fileExists('data/introText-ko-KR.txt', TEXT)) ? 'data/introText-ko-KR.txt' : 'data/introText.txt';
+		firstArray = Mods.mergeAllTextsNamed(introFile);
 		#end
 		if (firstArray == null || firstArray.length == 0)
 		{
+			#if TRANSLATIONS_ALLOWED
+			var localizedIntros:Array<Array<String>> = Language.getLocalizedIntroTexts();
+			if (localizedIntros != null && localizedIntros.length > 0)
+				return localizedIntros;
+			#end
+
 			var fullText:String = AssetLoader.loadText(Paths.txt('introText'));
 			if (fullText != null && fullText.length > 0)
 				firstArray = fullText.split('\n');
@@ -486,10 +481,7 @@ class TitleState extends MusicBeatState
 		#if VIDEOS_ALLOWED
 		if (waitingForIntroVideo)
 		{
-			// The title movie is a startup splash, so a single Enter press should
-			// dismiss it. VideoSprite normally uses a one-second hold for gameplay
-			// cutscenes; keep that behaviour everywhere else.
-			if (FlxG.keys.justPressed.ENTER && introVideo != null)
+			if ((FlxG.keys.justPressed.ENTER #if mobile || TouchUtil.justPressed #end) && introVideo != null)
 			{
 				introVideo.skip();
 				return;
@@ -520,7 +512,6 @@ class TitleState extends MusicBeatState
 		{
 			if (FlxG.sound.music != null)
 				Conductor.songPosition = FlxG.sound.music.time;
-			// FlxG.watch.addQuick('amp', FlxG.sound.music.amplitude);
 
 			var pressedEnter:Bool = FlxG.keys.justPressed.ENTER || controls.ACCEPT;
 			#if mobile
@@ -547,8 +538,6 @@ class TitleState extends MusicBeatState
 					titleTimer -= 2;
 			}
 
-			// EASTER EGG
-
 			if (initialized && !transitioning && skippedIntro)
 			{
 				if (newTitle && !pressedEnter)
@@ -571,18 +560,16 @@ class TitleState extends MusicBeatState
 					if (titleText != null)
 						titleText.animation.play('press');
 
-					FlxG.camera.flash(ClientPrefs.data.flashing ? FlxColor.WHITE : 0x4CFFFFFF, 1);
+					FlxG.camera.flash(ClientPrefs.data.flashing ? 0xFFD61C24 : 0x4CD61C24, 1);
 					FlxG.sound.play(Paths.sound('confirmMenu'), 0.7);
 
 					transitioning = true;
-					// FlxG.sound.music.stop();
 
 					new FlxTimer().start(1, function(tmr:FlxTimer)
 					{
 						MusicBeatState.switchState(MainMenuStateSelector.create());
 						closedState = true;
 					});
-					// FlxG.sound.play(Paths.music('titleShoot'), 0.7);
 				}
 				#if TITLE_SCREEN_EASTER_EGG
 				else if (FlxG.keys.firstJustPressed() != FlxKey.NONE)
@@ -597,7 +584,7 @@ class TitleState extends MusicBeatState
 
 						for (wordRaw in easterEggKeys)
 						{
-							var word:String = wordRaw.toUpperCase(); // just for being sure you're doing it right
+							var word:String = wordRaw.toUpperCase();
 							if (StringTools.contains(easterEggKeysBuffer, word))
 							{
 								if (FlxG.save.data.psychDevsEasterEgg == word)
@@ -660,9 +647,11 @@ class TitleState extends MusicBeatState
 	{
 		for (i in 0...textArray.length)
 		{
-			var money:Alphabet = new Alphabet(0, 0, textArray[i], true);
+			var money:FlxText = new FlxText(0, 0, FlxG.width, textArray[i], 52);
+			money.setFormat(Paths.font("NotoSansKR-Medium.otf"), 52, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+			money.borderSize = 4;
 			money.screenCenter(X);
-			money.y += (i * 60) + 200 + offset;
+			money.y += (i * 68) + 200 + offset;
 			if (credGroup != null && textGroup != null)
 			{
 				credGroup.add(money);
@@ -675,9 +664,11 @@ class TitleState extends MusicBeatState
 	{
 		if (textGroup != null && credGroup != null)
 		{
-			var coolText:Alphabet = new Alphabet(0, 0, text, true);
+			var coolText:FlxText = new FlxText(0, 0, FlxG.width, text, 52);
+			coolText.setFormat(Paths.font("NotoSansKR-Medium.otf"), 52, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+			coolText.borderSize = 4;
 			coolText.screenCenter(X);
-			coolText.y += (textGroup.length * 60) + 200 + offset;
+			coolText.y += (textGroup.length * 68) + 200 + offset;
 			credGroup.add(coolText);
 			textGroup.add(coolText);
 		}
@@ -692,7 +683,7 @@ class TitleState extends MusicBeatState
 		}
 	}
 
-	private var sickBeats:Int = 0; // Basically curBeat but won't be skipped if you hold the tab or resize the screen
+	private var sickBeats:Int = 0;
 
 	public static var closedState:Bool = false;
 
@@ -723,25 +714,18 @@ class TitleState extends MusicBeatState
 			switch (sickBeats)
 			{
 				case 1:
-					// FlxG.sound.music.stop();
 					FlxG.sound.playMusic(Paths.music('freakyMenu'), 0);
 					FlxG.sound.music.fadeIn(4, 0, 0.7);
 				case 2:
-					createCoolText([Language.getPhrase('states.title.intro.psych_engine_by', 'Psych Engine by'), 'Shadow Mario'], -90);
-				case 3:
-					createCoolText([Language.getPhrase('states.title.intro.psych_continued_by', 'Psych Continued by'), 'Autistic Lulu'], 80);
+					createCoolText([isKorean() ? '특무기관 NERV 본부' : 'SPECIAL AGENCY NERV HQ'], 40);
 				case 4:
-					createCoolText([Language.getPhrase('states.title.intro.plus_engine_by', 'Plus Engine by'), 'Lenin Asto'], 250);
+					addMoreText(isKorean() ? '슈퍼컴퓨터 MAGI 시스템 가동' : 'SUPERCOMPUTER MAGI ONLINE', 40);
 				case 5:
 					deleteCoolText();
 				case 6:
-					createCoolText([
-						Language.getPhrase('states.title.intro.not_associated', 'Not associated'),
-						Language.getPhrase('states.title.intro.with', 'with')
-					], -40);
+					createCoolText([isKorean() ? '엔진 구동' : 'POWERED BY'], -40);
 				case 8:
-					addMoreText(Language.getPhrase('states.title.intro.newgrounds', 'newgrounds'), -40);
-					ngSpr.visible = true;
+					addMoreText('Plus Engine', -40);
 				case 9:
 					deleteCoolText();
 					ngSpr.visible = false;
@@ -752,11 +736,11 @@ class TitleState extends MusicBeatState
 				case 13:
 					deleteCoolText();
 				case 14:
-					addMoreText(Language.getPhrase('states.title.intro.friday', 'Friday'));
+					addMoreText(isKorean() ? '에반게리온' : 'EVANGELION');
 				case 15:
-					addMoreText(Language.getPhrase('states.title.intro.night', 'Night'));
+					addMoreText(isKorean() ? '프라이데이' : 'FRIDAY');
 				case 16:
-					addMoreText(Language.getPhrase('states.title.intro.funkin', 'Funkin')); // credTextShit.text += '\nFunkin';
+					addMoreText(isKorean() ? '임팩트' : 'IMPACT');
 
 				case 17:
 					skipIntro();
@@ -772,7 +756,7 @@ class TitleState extends MusicBeatState
 		if (!skippedIntro)
 		{
 			#if TITLE_SCREEN_EASTER_EGG
-			if (playJingle) // Ignore deez
+			if (playJingle)
 			{
 				playJingle = false;
 				var easteregg:String = FlxG.save.data.psychDevsEasterEgg;
@@ -792,7 +776,7 @@ class TitleState extends MusicBeatState
 					case 'PESSY':
 						sound = FlxG.sound.play(Paths.sound('JinglePessy'));
 
-					default: // Go back to normal ugly ass boring GF
+					default:
 						remove(ngSpr);
 						remove(credGroup);
 						FlxG.camera.flash(FlxColor.WHITE, 2);
@@ -832,11 +816,11 @@ class TitleState extends MusicBeatState
 				}
 			}
 			else
-			#end // Default! Edit this one!!
+			#end
 			{
 				remove(ngSpr);
 				remove(credGroup);
-				FlxG.camera.flash(FlxColor.WHITE, 4);
+				FlxG.camera.flash(0xFFD61C24, 4);
 
 				var easteregg:String = FlxG.save.data.psychDevsEasterEgg;
 				if (easteregg == null)
@@ -872,4 +856,3 @@ class TitleState extends MusicBeatState
 		super.destroy();
 	}
 }
-
