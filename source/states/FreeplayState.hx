@@ -70,11 +70,23 @@ class FreeplayState extends MusicBeatState
 	var modImportOverlay:ModImportOverlay = null;
 	#end
 
+	// ===== Hidden song (Midnight Signal) =====
+	static inline final HIDDEN_SONG_NAME:String = 'Midnight Signal';
+	static inline final HIDDEN_SONG_WEEK:String = 'midnight-unlock';
+	static inline final HIDDEN_SONG_UNLOCK_WEEK:String = 'otaku-0717';
+	static inline final HIDDEN_SONG_FOLDER:String = 'eva';
+	static inline final HIDDEN_SONG_CHAR:String = 'ocblack';
+	static final HIDDEN_SONG_COLOR:Int = 0xFF2FA7A0;
+
+	static final nonAlnumPattern:EReg = ~/[^a-z0-9]/g;
+
 	override function create()
 	{
 		persistentUpdate = true;
 		PlayState.isStoryMode = false;
 		WeekData.reloadWeekFiles(false);
+
+		var midnightUnlocked:Bool = isHiddenSongUnlocked();
 
 		#if DISCORD_ALLOWED
 		// Updating Discord Rich Presence
@@ -97,10 +109,15 @@ class FreeplayState extends MusicBeatState
 
 		for (i in 0...WeekData.weeksList.length)
 		{
-			if (weekIsLocked(WeekData.weeksList[i]))
+			var weekName:String = WeekData.weeksList[i];
+			var isMidnightWeek:Bool = (StringTools.trim(weekName.toLowerCase()) == HIDDEN_SONG_WEEK);
+
+			if (isMidnightWeek && !midnightUnlocked)
+				continue;
+			if (weekIsLocked(weekName) && !(isMidnightWeek && midnightUnlocked))
 				continue;
 
-			var leWeek:WeekData = WeekData.weeksLoaded.get(WeekData.weeksList[i]);
+			var leWeek:WeekData = WeekData.weeksLoaded.get(weekName);
 			var leSongs:Array<String> = [];
 			var leChars:Array<String> = [];
 
@@ -113,6 +130,9 @@ class FreeplayState extends MusicBeatState
 			WeekData.setDirectoryFromWeek(leWeek);
 			for (song in leWeek.songs)
 			{
+				if (!midnightUnlocked && isHiddenSong(Std.string(song[0])))
+					continue;
+
 				var colors:Array<Int> = song[2];
 				if (colors == null || colors.length < 3)
 				{
@@ -122,6 +142,29 @@ class FreeplayState extends MusicBeatState
 			}
 		}
 		Mods.loadTopMod();
+
+		if (midnightUnlocked && !isSongAlreadyListed(HIDDEN_SONG_NAME))
+		{
+			var midnightWeekIndex:Int = findWeekWithSong(HIDDEN_SONG_NAME);
+			if (midnightWeekIndex < 0) midnightWeekIndex = findWeekWithSong('otaku-signal');
+			if (midnightWeekIndex < 0) midnightWeekIndex = findWeekWithSong(HIDDEN_SONG_UNLOCK_WEEK);
+			if (midnightWeekIndex < 0) midnightWeekIndex = 0;
+
+			var oldModDirectory:String = Mods.currentModDirectory;
+			Mods.currentModDirectory = HIDDEN_SONG_FOLDER;
+			addSong(HIDDEN_SONG_NAME, midnightWeekIndex, HIDDEN_SONG_CHAR, HIDDEN_SONG_COLOR);
+			Mods.currentModDirectory = oldModDirectory;
+		}
+
+		if (songs.length < 1)
+		{
+			FlxTransitionableState.skipNextTransIn = true;
+			persistentUpdate = false;
+			MusicBeatState.switchStateFactory(() -> new states.ErrorState('NO SONGS IN FREEPLAY\n\nEvery week is hidden or locked.\nPress ' + accept + ' to go to the Week Editor Menu.\nPress ' + reject + ' to return to Main Menu.',
+				function() MusicBeatState.switchStateFactory(() -> new states.editors.WeekEditorState(), states.editors.WeekEditorState),
+				function() MusicBeatState.switchState(MainMenuStateSelector.create())), states.ErrorState);
+			return;
+		}
 
 		bg = new FlxSprite().loadGraphic(Paths.image('menuDesat'));
 		bg.antialiasing = ClientPrefs.data.antialiasing;
@@ -261,6 +304,52 @@ class FreeplayState extends MusicBeatState
 			&& (!StoryMenuState.weekCompleted.exists(leWeek.weekBefore) || !StoryMenuState.weekCompleted.get(leWeek.weekBefore)));
 	}
 
+	static function isFlagSet(value:Dynamic):Bool
+	{
+		if (value == null || !Std.isOfType(value, Bool)) return false;
+		return (value == true);
+	}
+
+	static function isHiddenSongUnlocked():Bool
+	{
+		var save:Dynamic = FlxG.save.data;
+		if (isFlagSet(save.otakuSignalCleared) || isFlagSet(save.midnightSignalUnlocked)) return true;
+
+		return (StoryMenuState.weekCompleted.exists(HIDDEN_SONG_UNLOCK_WEEK) && StoryMenuState.weekCompleted.get(HIDDEN_SONG_UNLOCK_WEEK) == true);
+	}
+
+	static function normalizeSongName(name:String):String
+	{
+		if (name == null) return '';
+		var lower:String = StringTools.trim(name.toLowerCase());
+		var normalized:String = nonAlnumPattern.replace(lower, '');
+		return normalized.length > 0 ? normalized : lower;
+	}
+
+	static function isHiddenSong(songName:String):Bool
+		return normalizeSongName(songName) == normalizeSongName(HIDDEN_SONG_NAME);
+
+	function isSongAlreadyListed(songName:String):Bool
+	{
+		var wanted:String = normalizeSongName(songName);
+		for (entry in songs)
+			if (normalizeSongName(entry.songName) == wanted) return true;
+		return false;
+	}
+
+	static function findWeekWithSong(songName:String):Int
+	{
+		var wanted:String = normalizeSongName(songName);
+		for (i in 0...WeekData.weeksList.length)
+		{
+			var leWeek:WeekData = WeekData.weeksLoaded.get(WeekData.weeksList[i]);
+			if (leWeek == null || leWeek.songs == null) continue;
+			for (song in leWeek.songs)
+				if (normalizeSongName(Std.string(song[0])) == wanted) return i;
+		}
+		return -1;
+	}
+
 	var instPlaying:Int = -1;
 
 	public static var vocals:FlxSound = null;
@@ -296,7 +385,6 @@ class FreeplayState extends MusicBeatState
 			lerpScore = intendedScore;
 		if (Math.abs(lerpRating - intendedRating) <= 0.01)
 			lerpRating = intendedRating;
-
 
 		var shiftMult:Int = 1;
 		if ((FlxG.keys.pressed.SHIFT || touchPad.buttonZ.justPressed) && !player.playingMusic)
@@ -546,7 +634,7 @@ class FreeplayState extends MusicBeatState
 
 		if (report.hasErrors)
 		{
-			PlayState.SONG = null; // Never leak the previously selected chart into PlayState.
+			PlayState.SONG = null;
 			missingText.text = report.displayText();
 			missingText.screenCenter(Y);
 			missingText.visible = true;
