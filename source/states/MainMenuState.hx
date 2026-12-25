@@ -70,12 +70,23 @@ class MainMenuState extends MusicBeatState
 	static var showOutdatedWarning:Bool = true;
 	static var updateWarningShown:Bool = false;
 
+	// 비밀 입력: 0913=카오루 생일곡, 0717=oc0717 자캐 대결
+	var secretTyped:String = '';
+	var secretOn:Bool = false;
+	var bdayBox:FlxSprite;
+	var bdayPrompt:FlxText;
+	var bdayInput:FlxText;
+	var bdayBoxTween:FlxTween;
+	var bdayPromptTween:FlxTween;
+	var bdayInputTween:FlxTween;
+
 	override function create()
 	{
 		super.create();
 		usePlusLayout = false;
 
 		Mods.loadTopMod();
+		Mods.currentModDirectory = 'eva';
 
 		#if DISCORD_ALLOWED
 		// Updating Discord Rich Presence
@@ -169,6 +180,15 @@ class MainMenuState extends MusicBeatState
 			buildVer.setFormat(Paths.font("vcr.ttf"), 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
 			add(buildVer);
 		}
+
+		// 숫자를 입력하기 전에는 완전히 숨겨진 비밀코드 UI
+		bdayBox = new FlxSprite(0, 20).makeGraphic(500, 120, 0xCC000000);
+		bdayBox.screenCenter(X); bdayBox.scrollFactor.set(); bdayBox.alpha = 0; bdayBox.visible = false; add(bdayBox);
+		bdayPrompt = new FlxText(0, 35, 500, '비밀코드를 입력하십시오...', 24);
+		bdayPrompt.setFormat(Paths.font('vcr.ttf'), 24, FlxColor.WHITE, CENTER); bdayPrompt.screenCenter(X); bdayPrompt.scrollFactor.set(); bdayPrompt.alpha = 0; bdayPrompt.visible = false; add(bdayPrompt);
+		bdayInput = new FlxText(0, 75, 500, '', 36);
+		bdayInput.setFormat(Paths.font('vcr.ttf'), 36, 0xFFFFDD88, CENTER); bdayInput.screenCenter(X); bdayInput.scrollFactor.set(); bdayInput.alpha = 0; bdayInput.visible = false; add(bdayInput);
+
 		changeItem();
 
 		#if ACHIEVEMENTS_ALLOWED
@@ -195,7 +215,6 @@ class MainMenuState extends MusicBeatState
 
 		addTouchPad('NONE', 'E_X');
 		add(new objects.DevNoteTicker());
-
 	}
 
 	function createPlusDecor():Void
@@ -384,11 +403,52 @@ class MainMenuState extends MusicBeatState
 	}
 
 	var selectedSomethin:Bool = false;
-
 	var timeNotMoving:Float = 0;
 
 	override function update(elapsed:Float)
 	{
+		// 0913 / 0717 숫자 입력 (모바일에서는 화면 상단 터치 시 가상 키보드 호출)
+		if (!secretOn && !selectedSomethin && !isMenuInputBlocked())
+		{
+			#if mobile
+			for (touch in FlxG.touches.list)
+			{
+				if (touch.justPressed && touch.screenY < 140)
+				{
+					FlxG.stage.window.textInputEnabled = true;
+					if (secretTyped.length == 0)
+					{
+						bdayBox.visible = bdayPrompt.visible = bdayInput.visible = true;
+						fadeSecretUI(1, 0.2);
+					}
+				}
+			}
+			#end
+
+			var k:Int = FlxG.keys.firstJustPressed();
+			if (k >= 0)
+			{
+				var d:Int = -1;
+				if (k >= 48 && k <= 57) d = k - 48;
+				else if (k >= 96 && k <= 105) d = k - 96;
+				if (d >= 0)
+				{
+					if (secretTyped.length == 0) { bdayBox.visible = bdayPrompt.visible = bdayInput.visible = true; fadeSecretUI(1, 0.2); }
+					secretTyped += Std.string(d);
+					if (secretTyped.length > 8) secretTyped = secretTyped.substr(secretTyped.length - 8);
+					bdayInput.text = secretTyped;
+					if (StringTools.endsWith(secretTyped, '0717')) { start0717Battle(); return; }
+					if (StringTools.endsWith(secretTyped, '0913') || StringTools.endsWith(secretTyped, '20000913')) { startKaoruBirthday(); return; }
+				}
+				else if (k == 8)
+				{
+					if (secretTyped.length > 0) secretTyped = secretTyped.substr(0, secretTyped.length - 1);
+					bdayInput.text = secretTyped; if (secretTyped.length == 0) fadeSecretUI(0, 0.15);
+				}
+				else if (secretTyped.length > 0) { secretTyped = ''; bdayInput.text = ''; fadeSecretUI(0, 0.15); }
+			}
+		}
+
 		if (FlxG.sound.music != null && FlxG.sound.music.volume < 0.8)
 			FlxG.sound.music.volume = Math.min(FlxG.sound.music.volume + 0.5 * elapsed, 0.8);
 		if (usePlusLayout)
@@ -421,7 +481,7 @@ class MainMenuState extends MusicBeatState
 			var allowMouse:Bool = allowMouse;
 			if (allowMouse
 				&& ((FlxG.mouse.deltaViewX != 0 && FlxG.mouse.deltaViewY != 0)
-					|| FlxG.mouse.justPressed)) // FlxG.mouse.deltaScreenX/Y checks is more accurate than FlxG.mouse.justMoved
+					|| FlxG.mouse.justPressed))
 			{
 				allowMouse = false;
 				FlxG.mouse.visible = true;
@@ -651,6 +711,43 @@ class MainMenuState extends MusicBeatState
 		super.update(elapsed);
 	}
 
+	function fadeSecretUI(target:Float, duration:Float):Void
+	{
+		if (bdayBoxTween != null) bdayBoxTween.cancel();
+		if (bdayPromptTween != null) bdayPromptTween.cancel();
+		if (bdayInputTween != null) bdayInputTween.cancel();
+		bdayBoxTween = FlxTween.tween(bdayBox, {alpha: target}, duration);
+		bdayPromptTween = FlxTween.tween(bdayPrompt, {alpha: target}, duration);
+		bdayInputTween = FlxTween.tween(bdayInput, {alpha: target}, duration, {onComplete: function(_) { if (target == 0) { bdayBox.visible = bdayPrompt.visible = bdayInput.visible = false; } }});
+	}
+
+	function start0717Battle():Void
+	{
+		secretOn = true; secretTyped = ''; selectedSomethin = true; allowMouse = false;
+		#if mobile FlxG.stage.window.textInputEnabled = false; #end
+		if (FlxG.sound.music != null) FlxG.sound.music.stop();
+		Mods.currentModDirectory = 'eva';
+		FlxG.save.data.oc0717Unlocked = true; FlxG.save.flush();
+		var songLowercase:String = Paths.formatToSongPath('otaku-signal');
+		PlayState.SONG = Song.loadFromJson(songLowercase, songLowercase);
+		PlayState.isStoryMode = false; PlayState.storyDifficulty = 1;
+		fadeSecretUI(0, 0.1); FlxG.mouse.visible = false;
+		MusicBeatState.switchState(new PlayState());
+	}
+
+	function startKaoruBirthday():Void
+	{
+		secretOn = true; secretTyped = ''; selectedSomethin = true; allowMouse = false;
+		#if mobile FlxG.stage.window.textInputEnabled = false; #end
+		if (FlxG.sound.music != null) FlxG.sound.music.stop();
+		Mods.currentModDirectory = 'eva';
+		var songLowercase:String = Paths.formatToSongPath('Birthday Party');
+		PlayState.SONG = Song.loadFromJson(songLowercase, songLowercase);
+		PlayState.isStoryMode = false; PlayState.storyDifficulty = 1;
+		fadeSecretUI(0, 0.1); FlxG.mouse.visible = false;
+		MusicBeatState.switchState(new PlayState());
+	}
+
 	override function beatHit():Void
 	{
 		super.beatHit();
@@ -708,4 +805,3 @@ class PlusMainMenuItemGroup extends FlxTypedGroup<FlxSprite>
 		return add(item);
 	}
 }
-
