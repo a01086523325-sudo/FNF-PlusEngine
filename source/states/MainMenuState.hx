@@ -1,5 +1,7 @@
 package states;
 
+import backend.Song;
+import states.PlayState;
 import flixel.FlxObject;
 import flixel.effects.FlxFlicker;
 import flixel.graphics.frames.FlxAtlasFrames;
