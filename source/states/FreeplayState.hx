@@ -10,6 +10,7 @@ import options.GameplayChangersSubstate;
 import substates.ResetScoreSubState;
 
 import flixel.math.FlxMath;
+import flixel.util.FlxDestroyUtil;
 
 import openfl.utils.Assets;
 
@@ -47,6 +48,17 @@ class FreeplayState extends MusicBeatState
 	var bottomString:String;
 	var bottomText:FlxText;
 	var bottomBG:FlxSprite;
+
+	public static var vocals:FlxSound = null;
+	public static var opponentVocals:FlxSound = null;
+
+	public static function destroyFreeplayVocals() {
+		if(vocals != null) vocals.stop();
+		vocals = FlxDestroyUtil.destroy(vocals);
+
+		if(opponentVocals != null) opponentVocals.stop();
+		opponentVocals = FlxDestroyUtil.destroy(opponentVocals);
+	}
 
 	override function create()
 	{
