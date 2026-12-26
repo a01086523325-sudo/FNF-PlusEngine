@@ -304,7 +304,8 @@ jobs:
 
       - name: Package artifact
         run: |
-          python3 setup/collect-android-apks.py export/release/android/bin/app/build/outputs/apk/release dist
+          mkdir -p dist
+          cp export/release/android/bin/app/build/outputs/apk/release/*.apk dist/FNF-PlusEngine-android-arm64-v8a.apk
 
       - name: Upload Android arm64-v8a
         uses: actions/upload-artifact@v4
