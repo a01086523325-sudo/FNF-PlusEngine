@@ -41,9 +41,12 @@ class MainMenuState extends MusicBeatState
 	var magenta:FlxSprite;
 	var camFollow:FlxObject;
 
-	// 커스텀 숫자패드 UI 변수 (상단 검은 창 제거됨)
+	// 커스텀 숫자패드 & 오른쪽 위 트리거 버튼 UI
 	var secretTyped:String = '';
 	var secretOn:Bool = false;
+
+	var secretTriggerBtn:FlxSprite;
+	var secretTriggerTxt:FlxText;
 
 	var numpadGroup:FlxTypedGroup<FlxSprite>;
 	var numpadInputTxt:FlxText;
@@ -117,6 +120,22 @@ class MainMenuState extends MusicBeatState
 		fnfVer.scrollFactor.set();
 		fnfVer.setFormat("VCR OSD Mono", 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
 		add(fnfVer);
+
+		// 오른쪽 위 구석 작은 비밀코드 트리거 버튼 [CODE]
+		var trigW:Int = 96;
+		var trigH:Int = 40;
+		var trigX:Float = FlxG.width - trigW - 14;
+		var trigY:Float = 14;
+
+		secretTriggerBtn = new FlxSprite(trigX, trigY).makeGraphic(trigW, trigH, 0x990C0E14);
+		secretTriggerBtn.scrollFactor.set();
+		secretTriggerBtn.updateHitbox();
+		add(secretTriggerBtn);
+
+		secretTriggerTxt = new FlxText(trigX, trigY + 9, trigW, '[CODE]', 18);
+		secretTriggerTxt.setFormat(Paths.font('vcr.ttf'), 18, 0xFFFF7018, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+		secretTriggerTxt.scrollFactor.set();
+		add(secretTriggerTxt);
 
 		// 일체형 커스텀 3x4 숫자패드 생성
 		buildNumpad();
@@ -300,18 +319,24 @@ class MainMenuState extends MusicBeatState
 				updateNumpadDisplay();
 			}
 
-			// 터치 / 마우스 클릭 처리 (HaxeFlixel 내장 overlaps 판정으로 레터박스 오차 0%)
+			// 오른쪽 위 [CODE] 트리거 버튼 & 숫자패드 터치 판정
 			if (!isNumpadOpen)
 			{
-				var opened:Bool = false;
-				if (FlxG.mouse.justPressed && FlxG.mouse.screenY < 140) opened = true;
+				var hitTrigger:Bool = (secretTriggerBtn != null && FlxG.mouse.justPressed && FlxG.mouse.overlaps(secretTriggerBtn));
 				#if mobile
-				for (t in FlxG.touches.list)
+				if (!hitTrigger && secretTriggerBtn != null)
 				{
-					if (t.justPressed && t.screenY < 140) { opened = true; break; }
+					for (t in FlxG.touches.list)
+					{
+						if (t.justPressed && t.overlaps(secretTriggerBtn))
+						{
+							hitTrigger = true;
+							break;
+						}
+					}
 				}
 				#end
-				if (opened)
+				if (hitTrigger)
 				{
 					openNumpad();
 					super.update(elapsed);
@@ -462,7 +487,7 @@ class MainMenuState extends MusicBeatState
 				MusicBeatState.switchState(new TitleState());
 			}
 
-			if (controls.ACCEPT || (FlxG.mouse.justPressed && allowMouse && FlxG.mouse.screenY >= 140))
+			if (controls.ACCEPT || (FlxG.mouse.justPressed && allowMouse))
 			{
 				FlxG.sound.play(Paths.sound('confirmMenu'));
 				selectedSomethin = true;
