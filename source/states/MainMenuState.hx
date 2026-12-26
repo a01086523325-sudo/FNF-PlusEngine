@@ -1,23 +1,15 @@
 package states;
 
-import backend.Song;
-import states.PlayState;
 import flixel.FlxObject;
+import flixel.addons.transition.FlxTransitionableState;
 import flixel.effects.FlxFlicker;
-import flixel.graphics.frames.FlxAtlasFrames;
-import flixel.group.FlxGroup.FlxTypedGroup;
+import lime.app.Application;
 import states.editors.MasterEditorMenu;
 import options.OptionsState;
-import flixel.text.FlxText;
-import objects.Cursor;
-import objects.Cursor.CursorMode;
-import openfl.display.BitmapData;
-#if mobile
-import mobile.backend.MobileScaleMode;
-#end
+import backend.Song;
+import states.PlayState;
 
-enum MainMenuColumn
-{
+enum MainMenuColumn {
 	LEFT;
 	CENTER;
 	RIGHT;
@@ -25,74 +17,50 @@ enum MainMenuColumn
 
 class MainMenuState extends MusicBeatState
 {
-	public static var fnfVersion:String = '0.2.8';
-	public static var plusEngineVersion:String = '1.3'; // Nothing interesting =)
-	public static var psychEngineVersion:String = "1.0.4 (" + plusEngineVersion + ")"; // This is also used for Discord RPC
+	public static var psychEngineVersion:String = '1.0.4'; // This is also used for Discord RPC
+	public static var plusEngineVersion:String = '1.3.0';
 	public static var curSelected:Int = 0;
-	public static var curColumn:MainMenuColumn = MainMenuColumn.CENTER;
+	public static var curColumn:MainMenuColumn = CENTER;
+	var allowMouse:Bool = true; //Turn this off to block mouse movement in menus
 
-	public var allowMouse:Bool = true; // Turn this off to block mouse movement in menus
+	var menuItems:FlxTypedGroup<FlxSprite>;
+	var leftItem:FlxSprite;
+	var rightItem:FlxSprite;
 
-	public var menuItems:PlusMainMenuItemGroup;
-	public var leftWatermarkText:FlxText;
-	public var leftItem:FlxSprite;
-	public var rightItem:FlxSprite;
+	//Centered/Text options
+	var optionShit:Array<String> = [
+		'story_mode',
+		'freeplay',
+		#if MODS_ALLOWED 'mods', #end
+		'credits'
+	];
 
-	inline function safeX(x:Float):Float
-	{
-		#if mobile
-		return MobileScaleMode.getHorizontalOffset() + x;
-		#else
-		return x;
-		#end
-	}
+	var leftOption:String = #if ACHIEVEMENTS_ALLOWED 'achievements' #else null #end;
+	var rightOption:String = 'options';
 
-	inline function safeWidth():Float
-	{
-		#if mobile
-		return MobileScaleMode.getSafeWidth();
-		#else
-		return FlxG.width;
-		#end
-	}
+	var magenta:FlxSprite;
+	var camFollow:FlxObject;
 
-	// Centered/Text options
-	public var optionShit:Array<String> = ['story_mode', 'freeplay', #if MODS_ALLOWED 'mods', #end 'credits'];
-
-	public var leftOption:String = #if ACHIEVEMENTS_ALLOWED 'achievements' #else null #end;
-	public var rightOption:String = 'options';
-
-	public var magenta:FlxSprite;
-	public var camFollow:FlxObject;
-	private var usePlusLayout:Bool = false;
-	private var plusLogo:FlxSprite;
-	private var plusVizBars:FlxTypedGroup<FlxSprite>;
-	private static inline var PLUS_VIZ_BAR_COUNT:Int = 30;
-
-	static var showOutdatedWarning:Bool = true;
-	static var updateWarningShown:Bool = false;
-
-	// 비밀 입력: 0913=카오루 생일곡, 0717=oc0717 자캐 대결
+	// 커스텀 숫자패드 UI 변수 (상단 검은 창 제거됨)
 	var secretTyped:String = '';
 	var secretOn:Bool = false;
-	var bdayBox:FlxSprite;
-	var bdayPrompt:FlxText;
-	var bdayInput:FlxText;
-	var bdayBoxTween:FlxTween;
-	var bdayPromptTween:FlxTween;
-	var bdayInputTween:FlxTween;
+
+	var numpadGroup:FlxTypedGroup<FlxSprite>;
+	var numpadInputTxt:FlxText;
+	var numpadBtns:Array<FlxSprite> = [];
+	var numpadLabels:Array<String> = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '지움', '0', '닫기'];
+	var isNumpadOpen:Bool = false;
 
 	override function create()
 	{
-		super.create();
-		usePlusLayout = false;
-
+		#if MODS_ALLOWED
+		Mods.pushGlobalMods();
+		#end
 		Mods.loadTopMod();
-		Mods.currentModDirectory = 'eva';
 
 		#if DISCORD_ALLOWED
 		// Updating Discord Rich Presence
-		DiscordClient.changePresence(Language.getPhrase('states.main_menu.presence', 'In the Menus'), null);
+		DiscordClient.changePresence("In the Menus", null);
 		#end
 
 		persistentUpdate = persistentDraw = true;
@@ -118,83 +86,44 @@ class MainMenuState extends MusicBeatState
 		magenta.visible = false;
 		magenta.color = 0xFFfd719b;
 		add(magenta);
-		if (usePlusLayout)
-			createPlusDecor();
 
-		menuItems = new PlusMainMenuItemGroup();
+		menuItems = new FlxTypedGroup<FlxSprite>();
 		add(menuItems);
 
 		for (num => option in optionShit)
 		{
 			var item:FlxSprite = createMenuItem(option, 0, (num * 140) + 90);
-			if (usePlusLayout)
-			{
-				item.x = safeX(84);
-				item.y = 132 + num * 102;
-			}
-			else
-			{
-				item.y += (4 - optionShit.length) * 70;
-				item.screenCenter(X);
-			}
+			item.y += (4 - optionShit.length) * 70; // Offsets for when you have anything other than 4 items
+			item.screenCenter(X);
 		}
 
 		if (leftOption != null)
-		{
-			leftItem = createMenuItem(leftOption, safeX(60), 490);
-			if (usePlusLayout)
-			{
-				leftItem.x = safeX(safeWidth() - leftItem.width - 38);
-				leftItem.y = 34;
-			}
-		}
+			leftItem = createMenuItem(leftOption, 60, 490);
 		if (rightOption != null)
 		{
-			rightItem = createMenuItem(rightOption, safeX(safeWidth() - 60), 490);
-			if (usePlusLayout)
-			{
-				rightItem.x = safeX(safeWidth() - rightItem.width - 38);
-				rightItem.y = FlxG.height - rightItem.height - 42;
-			}
-			else
-				rightItem.x -= rightItem.width;
+			rightItem = createMenuItem(rightOption, FlxG.width - 60, 490);
+			rightItem.x -= rightItem.width;
 		}
-		if (usePlusLayout)
-			animatePlusEntrance();
 
-		var buildLine:String = BuildInfo.versionLine();
-		var hasBuildLine:Bool = buildLine.length > 0;
-		var psychVer:FlxText = new FlxText(safeX(12), FlxG.height - (hasBuildLine ? 64 : 44), 0,
-			Language.getPhrase('states.main_menu.version.psych_engine', 'Psych Engine v{1}', [psychEngineVersion]), 12);
+		var plusVer:FlxText = new FlxText(12, FlxG.height - 64, 0, "Plus Engine v" + plusEngineVersion, 12);
+		plusVer.scrollFactor.set();
+		plusVer.setFormat("VCR OSD Mono", 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+		add(plusVer);
+		var psychVer:FlxText = new FlxText(12, FlxG.height - 44, 0, "Psych Engine v" + psychEngineVersion, 12);
 		psychVer.scrollFactor.set();
-		psychVer.setFormat(Paths.font("vcr.ttf"), 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+		psychVer.setFormat("VCR OSD Mono", 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
 		add(psychVer);
-		var fnfVer:FlxText = new FlxText(safeX(12), FlxG.height - (hasBuildLine ? 44 : 24), 0,
-			Language.getPhrase('states.main_menu.version.friday_night_funkin', "Friday Night Funkin' v{1}", [fnfVersion]), 12);
+		var fnfVer:FlxText = new FlxText(12, FlxG.height - 24, 0, "Friday Night Funkin' v" + Application.current.meta.get('version'), 12);
 		fnfVer.scrollFactor.set();
-		fnfVer.setFormat(Paths.font("vcr.ttf"), 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
-		leftWatermarkText = fnfVer;
+		fnfVer.setFormat("VCR OSD Mono", 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
 		add(fnfVer);
-		if (hasBuildLine)
-		{
-			var buildVer:FlxText = new FlxText(safeX(12), FlxG.height - 24, 0, buildLine, 12);
-			buildVer.scrollFactor.set();
-			buildVer.setFormat(Paths.font("vcr.ttf"), 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
-			add(buildVer);
-		}
 
-		// 숫자를 입력하기 전에는 완전히 숨겨진 비밀코드 UI
-		bdayBox = new FlxSprite(0, 20).makeGraphic(500, 120, 0xCC000000);
-		bdayBox.screenCenter(X); bdayBox.scrollFactor.set(); bdayBox.alpha = 0; bdayBox.visible = false; add(bdayBox);
-		bdayPrompt = new FlxText(0, 35, 500, '비밀코드를 입력하십시오...', 24);
-		bdayPrompt.setFormat(Paths.font('vcr.ttf'), 24, FlxColor.WHITE, CENTER); bdayPrompt.screenCenter(X); bdayPrompt.scrollFactor.set(); bdayPrompt.alpha = 0; bdayPrompt.visible = false; add(bdayPrompt);
-		bdayInput = new FlxText(0, 75, 500, '', 36);
-		bdayInput.setFormat(Paths.font('vcr.ttf'), 36, 0xFFFFDD88, CENTER); bdayInput.screenCenter(X); bdayInput.scrollFactor.set(); bdayInput.alpha = 0; bdayInput.visible = false; add(bdayInput);
+		// 일체형 커스텀 3x4 숫자패드 생성
+		buildNumpad();
 
 		changeItem();
 
 		#if ACHIEVEMENTS_ALLOWED
-		// Unlocks "Freaky on a Friday Night" achievement if it's a Friday and between 18:00 PM and 23:59 PM
 		var leDate = Date.now();
 		if (leDate.getDay() == 5 && leDate.getHours() >= 18)
 			Achievements.unlock('friday_night_play');
@@ -204,156 +133,130 @@ class MainMenuState extends MusicBeatState
 		#end
 		#end
 
-		#if CHECK_FOR_UPDATES
-		tryShowOutdatedWarning();
-		#end
-		#if MODS_ALLOWED
-		tryShowModSecurityWarning();
+		#if TOUCH_CONTROLS_ALLOWED
+		addTouchPad('LEFT_FULL', 'A_B_E');
 		#end
 
-		FlxG.camera.follow(camFollow, null, 0.15);
-		if (usePlusLayout)
-			camFollow.setPosition(FlxG.width * 0.5, FlxG.height * 0.5);
+		super.create();
 
-		addTouchPad('NONE', 'E_X');
-		add(new objects.DevNoteTicker());
+		FlxG.camera.follow(camFollow, null, 0.06);
 	}
 
-	function createPlusDecor():Void
+	function buildNumpad():Void
 	{
-		plusVizBars = new FlxTypedGroup<FlxSprite>();
-		var barWidth:Int = Std.int(Math.max(2, FlxG.width / PLUS_VIZ_BAR_COUNT - 3));
-		for (i in 0...PLUS_VIZ_BAR_COUNT)
-		{
-			var bar = new FlxSprite(i * (barWidth + 3), FlxG.height - 26).makeGraphic(barWidth, 1, FlxColor.WHITE);
-			bar.origin.set(0, 0);
-			bar.alpha = 0.52;
-			plusVizBars.add(bar);
-		}
-		add(plusVizBars);
+		numpadGroup = new FlxTypedGroup<FlxSprite>();
+		numpadBtns = [];
 
-		plusLogo = new FlxSprite();
-		plusLogo.frames = Paths.getSparrowAtlas('logoBumpin');
-		plusLogo.animation.addByPrefix('bump', 'logo bumpin', 24, false);
-		plusLogo.animation.play('bump');
-		plusLogo.antialiasing = ClientPrefs.data.antialiasing;
-		plusLogo.setGraphicSize(310);
-		plusLogo.updateHitbox();
-		plusLogo.x = FlxG.width - plusLogo.width - 74;
-		plusLogo.y = (FlxG.height - plusLogo.height) * 0.5 - 12;
-		add(plusLogo);
+		var panelW:Float = 340;
+		var panelH:Float = 350;
+		var px:Float = (FlxG.width - panelW) / 2;
+		var py:Float = (FlxG.height - panelH) / 2;
+
+		var bg:FlxSprite = new FlxSprite(px, py).makeGraphic(Std.int(panelW), Std.int(panelH), 0xEE0C0E14);
+		bg.scrollFactor.set();
+		numpadGroup.add(bg);
+
+		var topBar:FlxSprite = new FlxSprite(px, py).makeGraphic(Std.int(panelW), 4, 0xFFFF7018);
+		topBar.scrollFactor.set();
+		numpadGroup.add(topBar);
+
+		var promptTxt:FlxText = new FlxText(px, py + 14, panelW, '비밀코드를 입력하십시오...', 20);
+		promptTxt.setFormat(Paths.font('NotoSansKR-Medium.otf'), 20, 0xFFFF7018, CENTER);
+		promptTxt.scrollFactor.set();
+		numpadGroup.add(promptTxt);
+
+		numpadInputTxt = new FlxText(px, py + 48, panelW, '----', 32);
+		numpadInputTxt.setFormat(Paths.font('vcr.ttf'), 32, 0xFFFFDD88, CENTER);
+		numpadInputTxt.scrollFactor.set();
+		numpadGroup.add(numpadInputTxt);
+
+		var btnW:Float = 96;
+		var btnH:Float = 52;
+		var gapX:Float = 10;
+		var gapY:Float = 8;
+		var gridX:Float = px + 16;
+		var gridY:Float = py + 96;
+
+		for (i in 0...numpadLabels.length)
+		{
+			var col:Int = i % 3;
+			var row:Int = Math.floor(i / 3);
+			var bx:Float = gridX + col * (btnW + gapX);
+			var by:Float = gridY + row * (btnH + gapY);
+
+			var label:String = numpadLabels[i];
+			var btnColor:Int = 0xFF242736;
+			if (label == '지움') btnColor = 0xFF4A3322;
+			else if (label == '닫기') btnColor = 0xFF5A2222;
+
+			var btnBg:FlxSprite = new FlxSprite(bx, by).makeGraphic(Std.int(btnW), Std.int(btnH), btnColor);
+			btnBg.scrollFactor.set();
+			numpadGroup.add(btnBg);
+			numpadBtns.push(btnBg);
+
+			var btnTxt:FlxText = new FlxText(bx, by + 12, btnW, label, 22);
+			btnTxt.setFormat(Paths.font('NotoSansKR-Medium.otf'), 22, FlxColor.WHITE, CENTER);
+			btnTxt.scrollFactor.set();
+			numpadGroup.add(btnTxt);
+		}
+
+		numpadGroup.visible = false;
+		add(numpadGroup);
 	}
 
-	function animatePlusEntrance():Void
+	function updateNumpadDisplay():Void
 	{
-		for (i in 0...menuItems.length)
+		if (numpadInputTxt != null)
 		{
-			var item = menuItems.members[i];
-			if (item == null)
-				continue;
-			var targetX:Float = item.x;
-			item.x = -item.width - 36;
-			item.alpha = 0;
-			FlxTween.tween(item, {x: targetX, alpha: 1}, 0.38 + i * 0.07, {ease: FlxEase.cubeOut});
-		}
-		for (item in [leftItem, rightItem])
-		{
-			if (item == null)
-				continue;
-			var targetX:Float = item.x;
-			item.x = FlxG.width + 28;
-			item.alpha = 0;
-			FlxTween.tween(item, {x: targetX, alpha: 1}, 0.52, {ease: FlxEase.cubeOut});
-		}
-		if (plusLogo != null)
-		{
-			var targetX:Float = plusLogo.x;
-			plusLogo.x = FlxG.width + 40;
-			plusLogo.alpha = 0;
-			FlxTween.tween(plusLogo, {x: targetX, alpha: 1}, 0.58, {ease: FlxEase.backOut});
+			numpadInputTxt.text = secretTyped.length > 0 ? secretTyped : '----';
 		}
 	}
 
-	function updatePlusDecor():Void
+	function openNumpad():Void
 	{
-		if (plusVizBars == null)
+		isNumpadOpen = true;
+		secretTyped = '';
+		updateNumpadDisplay();
+		numpadGroup.visible = true;
+		FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
+	}
+
+	function closeNumpad():Void
+	{
+		isNumpadOpen = false;
+		secretTyped = '';
+		updateNumpadDisplay();
+		numpadGroup.visible = false;
+		FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
+	}
+
+	function handleNumpadTap(label:String):Void
+	{
+		if (label == '닫기')
+		{
+			closeNumpad();
 			return;
-		var time:Float = FlxG.sound.music != null ? FlxG.sound.music.time * 0.004 : 0;
-		for (i in 0...plusVizBars.members.length)
-		{
-			var bar = plusVizBars.members[i];
-			if (bar == null)
-				continue;
-			var height:Float = 10 + Math.abs(Math.sin(time + i * 0.39)) * (20 + (i % 5) * 8);
-			bar.scale.y = height;
-			bar.y = FlxG.height - 22 - height;
-			bar.color = FlxColor.interpolate(0xFF8D70F2, FlxColor.WHITE, i / Math.max(1, PLUS_VIZ_BAR_COUNT - 1));
 		}
-	}
-
-	#if MODS_ALLOWED
-	function tryShowModSecurityWarning():Void
-	{
-		if (selectedSomethin || subState != null)
-			return;
-
-		var pending:Array<String> = backend.SecurityReview.getPendingMods();
-		if (pending.length < 1)
-			return;
-
-		persistentUpdate = false;
-		openSubState(backend.SecurityReview.createPrompt(pending));
-	}
-	#end
-
-	#if CHECK_FOR_UPDATES
-	function tryShowOutdatedWarning():Void
-	{
-		if (!showOutdatedWarning || !ClientPrefs.data.checkForUpdates || updateWarningShown || selectedSomethin)
-			return;
-
-		if (CoolUtil.hasUpdate && CoolUtil.latestVersion != plusEngineVersion)
+		if (label == '지움')
 		{
-			substates.OutdatedSubState.updateVersion = CoolUtil.latestVersion;
-			persistentUpdate = false;
-			updateWarningShown = true;
-			openSubState(backend.ScriptableSubstate.tryCreate('OutdatedSubState', new substates.OutdatedSubState()));
+			if (secretTyped.length > 0)
+			{
+				secretTyped = secretTyped.substr(0, secretTyped.length - 1);
+				updateNumpadDisplay();
+				FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
+			}
+			return;
 		}
+		handleSecretDigit(label);
 	}
-	#end
 
 	function createMenuItem(name:String, x:Float, y:Float):FlxSprite
 	{
 		var menuItem:FlxSprite = new FlxSprite(x, y);
-		try
-		{
-			menuItem.frames = Paths.getSparrowAtlas('mainmenu/menu_$name');
-		}
-		catch (e:Dynamic)
-		{
-			trace('Main menu atlas failed for $name, trying direct disk atlas: $e');
-			menuItem.frames = loadMenuAtlasFromDisk(name);
-		}
-
-		if (menuItem.frames != null)
-		{
-			menuItem.animation.addByPrefix('idle', '$name idle', 24, true);
-			menuItem.animation.addByPrefix('selected', '$name selected', 24, true);
-			menuItem.animation.play('idle');
-		}
-		else
-		{
-			var fallbackBitmap:Null<BitmapData> = loadMenuBitmapFromDisk(name);
-			if (fallbackBitmap != null)
-			{
-				menuItem.loadGraphic(fallbackBitmap);
-			}
-			else
-			{
-				trace('Main menu image missing for $name; using transparent placeholder.');
-				menuItem.makeGraphic(360, 80, FlxColor.TRANSPARENT);
-			}
-		}
+		menuItem.frames = Paths.getSparrowAtlas('mainmenu/menu_' + name);
+		menuItem.animation.addByPrefix('idle', name + " idle", 24, true);
+		menuItem.animation.addByPrefix('selected', name + " selected", 24, true);
+		menuItem.animation.play('idle');
 		menuItem.updateHitbox();
 
 		menuItem.antialiasing = ClientPrefs.data.antialiasing;
@@ -362,159 +265,125 @@ class MainMenuState extends MusicBeatState
 		return menuItem;
 	}
 
-	function loadMenuAtlasFromDisk(name:String):Null<FlxAtlasFrames>
-	{
-		var base:String = 'assets/shared/images/mainmenu/menu_$name';
-		var png:String = '$base.png';
-		var xml:String = '$base.xml';
-
-		if (!FileSystem.exists(png) || !FileSystem.exists(xml))
-			return null;
-
-		try
-		{
-			var bitmap:BitmapData = BitmapData.fromFile(png);
-			if (bitmap == null)
-				return null;
-			return FlxAtlasFrames.fromSparrow(bitmap, File.getContent(xml));
-		}
-		catch (e:Dynamic)
-		{
-			trace('Direct main menu atlas failed for $name: $e');
-		}
-
-		return null;
-	}
-
-	function loadMenuBitmapFromDisk(name:String):Null<BitmapData>
-	{
-		var png:String = 'assets/shared/images/mainmenu/menu_$name.png';
-		if (!FileSystem.exists(png))
-			return null;
-
-		try
-		{
-			return BitmapData.fromFile(png);
-		}
-		catch (e:Dynamic)
-		{
-			trace('Direct main menu image failed for $name: $e');
-		}
-
-		return null;
-	}
-
 	var selectedSomethin:Bool = false;
 	var timeNotMoving:Float = 0;
 
 	override function update(elapsed:Float)
 	{
-		// 0913 / 0717 숫자 입력 (모바일에서는 화면 상단 터치 시 가상 키보드 호출)
-		if (!secretOn && !selectedSomethin && !isMenuInputBlocked())
+		if (FlxG.sound.music.volume < 0.8)
+			FlxG.sound.music.volume = Math.min(FlxG.sound.music.volume + 0.5 * elapsed, 0.8);
+
+		if (!selectedSomethin && !secretOn)
 		{
-			#if mobile
-			for (touch in FlxG.touches.list)
+			// 키보드 숫자 입력 지원
+			var k:Int = FlxG.keys.firstJustPressed();
+			if (k >= 48 && k <= 57)
 			{
-				if (touch.justPressed && touch.screenY < 140)
+				if (!isNumpadOpen) openNumpad();
+				handleSecretDigit(Std.string(k - 48));
+			}
+			else if (k >= 96 && k <= 105)
+			{
+				if (!isNumpadOpen) openNumpad();
+				handleSecretDigit(Std.string(k - 96));
+			}
+			else if (k == 8 && secretTyped.length > 0)
+			{
+				secretTyped = secretTyped.substr(0, secretTyped.length - 1);
+				updateNumpadDisplay();
+			}
+
+			// 터치 / 마우스 클릭 처리 (상단 터치 시 숫자패드 오픈 및 버튼 판정)
+			var justTapped:Bool = FlxG.mouse.justPressed;
+			var tapX:Float = FlxG.mouse.x;
+			var tapY:Float = FlxG.mouse.y;
+
+			#if mobile
+			for (t in FlxG.touches.list)
+			{
+				if (t.justPressed)
 				{
-					FlxG.stage.window.textInputEnabled = true;
-					if (secretTyped.length == 0)
-					{
-						bdayBox.visible = bdayPrompt.visible = bdayInput.visible = true;
-						fadeSecretUI(1, 0.2);
-					}
+					justTapped = true;
+					tapX = t.x;
+					tapY = t.y;
+					break;
 				}
 			}
 			#end
 
-			var k:Int = FlxG.keys.firstJustPressed();
-			if (k >= 0)
+			if (justTapped)
 			{
-				var d:Int = -1;
-				if (k >= 48 && k <= 57) d = k - 48;
-				else if (k >= 96 && k <= 105) d = k - 96;
-				if (d >= 0)
+				if (!isNumpadOpen)
 				{
-					if (secretTyped.length == 0) { bdayBox.visible = bdayPrompt.visible = bdayInput.visible = true; fadeSecretUI(1, 0.2); }
-					secretTyped += Std.string(d);
-					if (secretTyped.length > 8) secretTyped = secretTyped.substr(secretTyped.length - 8);
-					bdayInput.text = secretTyped;
-					if (StringTools.endsWith(secretTyped, '0717')) { start0717Battle(); return; }
-					if (StringTools.endsWith(secretTyped, '0913') || StringTools.endsWith(secretTyped, '20000913')) { startKaoruBirthday(); return; }
+					if (tapY < 140)
+					{
+						openNumpad();
+						super.update(elapsed);
+						return;
+					}
 				}
-				else if (k == 8)
+				else
 				{
-					if (secretTyped.length > 0) secretTyped = secretTyped.substr(0, secretTyped.length - 1);
-					bdayInput.text = secretTyped; if (secretTyped.length == 0) fadeSecretUI(0, 0.15);
+					for (i in 0...numpadBtns.length)
+					{
+						var b:FlxSprite = numpadBtns[i];
+						if (tapX >= b.x && tapX <= b.x + b.width && tapY >= b.y && tapY <= b.y + b.height)
+						{
+							handleNumpadTap(numpadLabels[i]);
+							break;
+						}
+					}
+					super.update(elapsed);
+					return;
 				}
-				else if (secretTyped.length > 0) { secretTyped = ''; bdayInput.text = ''; fadeSecretUI(0, 0.15); }
 			}
-		}
 
-		if (FlxG.sound.music != null && FlxG.sound.music.volume < 0.8)
-			FlxG.sound.music.volume = Math.min(FlxG.sound.music.volume + 0.5 * elapsed, 0.8);
-		if (usePlusLayout)
-			updatePlusDecor();
+			if (isNumpadOpen)
+			{
+				if (controls.BACK) closeNumpad();
+				super.update(elapsed);
+				return;
+			}
 
-		#if CHECK_FOR_UPDATES
-		tryShowOutdatedWarning();
-		#end
+			if (controls.UI_UP_P)
+				changeItem(-1);
 
-		if (!selectedSomethin && !isMenuInputBlocked())
-		{
-			if (usePlusLayout && curColumn == MainMenuColumn.RIGHT && controls.UI_UP_P && leftItem != null)
-			{
-				curColumn = MainMenuColumn.LEFT;
-				changeItem();
-			}
-			else if (usePlusLayout && curColumn == MainMenuColumn.LEFT && controls.UI_DOWN_P && rightItem != null)
-			{
-				curColumn = MainMenuColumn.RIGHT;
-				changeItem();
-			}
-			else if (curColumn == MainMenuColumn.CENTER)
-			{
-				if (controls.UI_UP_P)
-					changeItem(-1);
-				if (controls.UI_DOWN_P)
-					changeItem(1);
-			}
+			if (controls.UI_DOWN_P)
+				changeItem(1);
 
 			var allowMouse:Bool = allowMouse;
-			if (allowMouse
-				&& ((FlxG.mouse.deltaViewX != 0 && FlxG.mouse.deltaViewY != 0)
-					|| FlxG.mouse.justPressed))
+			if (allowMouse && ((FlxG.mouse.deltaScreenX != 0 && FlxG.mouse.deltaScreenY != 0) || FlxG.mouse.justPressed))
 			{
 				allowMouse = false;
 				FlxG.mouse.visible = true;
 				timeNotMoving = 0;
 
 				var selectedItem:FlxSprite;
-				switch (curColumn)
+				switch(curColumn)
 				{
-					case MainMenuColumn.CENTER:
+					case CENTER:
 						selectedItem = menuItems.members[curSelected];
-					case MainMenuColumn.LEFT:
+					case LEFT:
 						selectedItem = leftItem;
-					case MainMenuColumn.RIGHT:
+					case RIGHT:
 						selectedItem = rightItem;
 				}
 
-				if (leftItem != null && FlxG.mouse.overlaps(leftItem))
+				if (leftOption != null && FlxG.mouse.overlaps(leftItem))
 				{
 					allowMouse = true;
 					if (selectedItem != leftItem)
 					{
-						curColumn = MainMenuColumn.LEFT;
+						curColumn = LEFT;
 						changeItem();
 					}
 				}
-				else if (rightItem != null && FlxG.mouse.overlaps(rightItem))
+				else if (rightOption != null && FlxG.mouse.overlaps(rightItem))
 				{
 					allowMouse = true;
 					if (selectedItem != rightItem)
 					{
-						curColumn = MainMenuColumn.RIGHT;
+						curColumn = RIGHT;
 						changeItem();
 					}
 				}
@@ -527,8 +396,7 @@ class MainMenuState extends MusicBeatState
 						var memb:FlxSprite = menuItems.members[i];
 						if (FlxG.mouse.overlaps(memb))
 						{
-							var distance:Float = Math.sqrt(Math.pow(memb.getGraphicMidpoint().x - FlxG.mouse.viewX, 2)
-								+ Math.pow(memb.getGraphicMidpoint().y - FlxG.mouse.viewY, 2));
+							var distance:Float = Math.sqrt(Math.pow(memb.getGraphicMidpoint().x - FlxG.mouse.screenX, 2) + Math.pow(memb.getGraphicMidpoint().y - FlxG.mouse.screenY, 2));
 							if (dist < 0 || distance < dist)
 							{
 								dist = distance;
@@ -540,7 +408,7 @@ class MainMenuState extends MusicBeatState
 
 					if (distItem != -1 && selectedItem != menuItems.members[distItem])
 					{
-						curColumn = MainMenuColumn.CENTER;
+						curColumn = CENTER;
 						curSelected = distItem;
 						changeItem();
 					}
@@ -549,89 +417,47 @@ class MainMenuState extends MusicBeatState
 			else
 			{
 				timeNotMoving += elapsed;
-				if (timeNotMoving > 2)
-					FlxG.mouse.visible = false;
+				if (timeNotMoving > 2) FlxG.mouse.visible = false;
 			}
 
-			if (this.allowMouse && FlxG.mouse.visible)
+			switch(curColumn)
 			{
-				var hoveredMenuItem:Bool = leftItem != null && FlxG.mouse.overlaps(leftItem);
-				if (!hoveredMenuItem && rightItem != null)
-					hoveredMenuItem = FlxG.mouse.overlaps(rightItem);
-				if (!hoveredMenuItem && menuItems != null)
-				{
-					for (item in menuItems.members)
-					{
-						if (item != null && FlxG.mouse.overlaps(item))
-						{
-							hoveredMenuItem = true;
-							break;
-						}
-					}
-				}
-				if (hoveredMenuItem)
-					Cursor.requestMode(CursorMode.Pointer);
-			}
-
-			switch (curColumn)
-			{
-				case MainMenuColumn.CENTER:
+				case CENTER:
 					if (controls.UI_LEFT_P && leftOption != null)
 					{
-						curColumn = MainMenuColumn.LEFT;
+						curColumn = LEFT;
 						changeItem();
 					}
 					else if (controls.UI_RIGHT_P && rightOption != null)
 					{
-						curColumn = MainMenuColumn.RIGHT;
+						curColumn = RIGHT;
 						changeItem();
 					}
 
-				case MainMenuColumn.LEFT:
-					if (usePlusLayout && controls.UI_DOWN_P && rightItem != null)
+				case LEFT:
+					if (controls.UI_RIGHT_P)
 					{
-						curColumn = MainMenuColumn.RIGHT;
-						changeItem();
-					}
-					else if (controls.UI_RIGHT_P)
-					{
-						curColumn = MainMenuColumn.CENTER;
+						curColumn = CENTER;
 						changeItem();
 					}
 
-				case MainMenuColumn.RIGHT:
-					if (usePlusLayout && controls.UI_UP_P && leftItem != null)
+				case RIGHT:
+					if (controls.UI_LEFT_P)
 					{
-						curColumn = MainMenuColumn.LEFT;
-						changeItem();
-					}
-					else if (controls.UI_LEFT_P)
-					{
-						curColumn = MainMenuColumn.CENTER;
+						curColumn = CENTER;
 						changeItem();
 					}
 			}
 
-			var pressedBack:Bool = controls.BACK #if android || FlxG.android.justReleased.BACK #end;
-			if (pressedBack)
+			if (controls.BACK)
 			{
 				selectedSomethin = true;
 				FlxG.mouse.visible = false;
 				FlxG.sound.play(Paths.sound('cancelMenu'));
-				MusicBeatState.switchState(backend.ScriptableState.tryCreateLazy('TitleState', function() return new TitleState()));
+				MusicBeatState.switchState(new TitleState());
 			}
-			#if android
-			else if (touchPad != null && touchPad.buttonX.justPressed)
-			{
-				selectedSomethin = true;
-				FlxG.mouse.visible = false;
-				FlxG.sound.play(Paths.sound('cancelMenu'));
-				AndroidTools.finishActivity();
-				return;
-			}
-			#end
 
-			if (controls.ACCEPT || (FlxG.mouse.overlaps(menuItems, FlxG.camera) && FlxG.mouse.justPressed && allowMouse))
+			if (controls.ACCEPT || (FlxG.mouse.justPressed && allowMouse && FlxG.mouse.y >= 140))
 			{
 				FlxG.sound.play(Paths.sound('confirmMenu'));
 				selectedSomethin = true;
@@ -642,17 +468,17 @@ class MainMenuState extends MusicBeatState
 
 				var item:FlxSprite;
 				var option:String;
-				switch (curColumn)
+				switch(curColumn)
 				{
-					case MainMenuColumn.CENTER:
+					case CENTER:
 						option = optionShit[curSelected];
 						item = menuItems.members[curSelected];
 
-					case MainMenuColumn.LEFT:
+					case LEFT:
 						option = leftOption;
 						item = leftItem;
 
-					case MainMenuColumn.RIGHT:
+					case RIGHT:
 						option = rightOption;
 						item = rightItem;
 				}
@@ -662,35 +488,31 @@ class MainMenuState extends MusicBeatState
 					switch (option)
 					{
 						case 'story_mode':
-							MusicBeatState.switchState(backend.ScriptableState.tryCreateLazy('StoryMenuState', function() return new StoryMenuState()));
+							MusicBeatState.switchState(new StoryMenuState());
 						case 'freeplay':
-							MusicBeatState.switchState(FreeplayStateSelector.create());
+							MusicBeatState.switchState(new FreeplayState());
 
 						#if MODS_ALLOWED
 						case 'mods':
-							MusicBeatState.switchState(backend.ScriptableState.tryCreateLazy('ModsMenuState', function() return new ModsMenuState()));
+							MusicBeatState.switchState(new ModsMenuState());
 						#end
 
 						#if ACHIEVEMENTS_ALLOWED
 						case 'achievements':
-							MusicBeatState.switchState(backend.ScriptableState.tryCreateLazy('AchievementsMenuState', function() return new AchievementsMenuState()));
+							MusicBeatState.switchState(new AchievementsMenuState());
 						#end
 
 						case 'credits':
-							MusicBeatState.switchState(backend.ScriptableState.tryCreateLazy('CreditsState', function() return new CreditsState()));
+							MusicBeatState.switchState(new CreditsState());
 						case 'options':
-							MusicBeatState.switchState(OptionsState.createSelected());
+							MusicBeatState.switchState(new OptionsState());
 							OptionsState.onPlayState = false;
 							if (PlayState.SONG != null)
 							{
-								Reflect.setField(PlayState.SONG, 'arrowSkin', null);
-								Reflect.setField(PlayState.SONG, 'splashSkin', null);
+								PlayState.SONG.arrowSkin = null;
+								PlayState.SONG.splashSkin = null;
 								PlayState.stageUI = 'normal';
 							}
-						default:
-							trace('Menu Item ${option} doesn\'t do anything');
-							selectedSomethin = false;
-							item.visible = true;
 					}
 				});
 
@@ -702,108 +524,105 @@ class MainMenuState extends MusicBeatState
 					FlxTween.tween(memb, {alpha: 0}, 0.4, {ease: FlxEase.quadOut});
 				}
 			}
-			else if (controls.justPressed('debug_1') || touchPad.buttonE.justPressed)
+			#if desktop
+			if (controls.justPressed('debug_1') #if TOUCH_CONTROLS_ALLOWED || touchPad.buttonE.justPressed #end)
 			{
 				selectedSomethin = true;
 				FlxG.mouse.visible = false;
-				MusicBeatState.switchState(backend.ScriptableState.tryCreate('MasterEditorMenu', new MasterEditorMenu()));
+				MusicBeatState.switchState(new MasterEditorMenu());
 			}
+			#end
 		}
 
 		super.update(elapsed);
 	}
 
-	function fadeSecretUI(target:Float, duration:Float):Void
+	function resetSecretInput():Void
 	{
-		if (bdayBoxTween != null) bdayBoxTween.cancel();
-		if (bdayPromptTween != null) bdayPromptTween.cancel();
-		if (bdayInputTween != null) bdayInputTween.cancel();
-		bdayBoxTween = FlxTween.tween(bdayBox, {alpha: target}, duration);
-		bdayPromptTween = FlxTween.tween(bdayPrompt, {alpha: target}, duration);
-		bdayInputTween = FlxTween.tween(bdayInput, {alpha: target}, duration, {onComplete: function(_) { if (target == 0) { bdayBox.visible = bdayPrompt.visible = bdayInput.visible = false; } }});
+		secretTyped = '';
+		updateNumpadDisplay();
+		FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
+	}
+
+	function handleSecretDigit(digit:String):Void
+	{
+		if (selectedSomethin || secretOn) return;
+		secretTyped += digit;
+		if (secretTyped.length > 4) secretTyped = secretTyped.substr(secretTyped.length - 4);
+		updateNumpadDisplay();
+
+		FlxG.sound.play(Paths.sound('scrollMenu'), 0.45);
+		if (secretTyped == '0717') start0717Battle();
+		else if (secretTyped == '0913') startKaoruBirthday();
+		else if (secretTyped.length >= 4) resetSecretInput();
 	}
 
 	function start0717Battle():Void
 	{
-		secretOn = true; secretTyped = ''; selectedSomethin = true; allowMouse = false;
-		#if mobile FlxG.stage.window.textInputEnabled = false; #end
+		secretOn = true;
+		secretTyped = '';
+		isNumpadOpen = false;
+		if (numpadGroup != null) numpadGroup.visible = false;
+		selectedSomethin = true;
+		allowMouse = false;
 		if (FlxG.sound.music != null) FlxG.sound.music.stop();
 		Mods.currentModDirectory = 'eva';
-		FlxG.save.data.oc0717Unlocked = true; FlxG.save.flush();
+		FlxG.save.data.oc0717Unlocked = true;
+		FlxG.save.flush();
+
 		var songLowercase:String = Paths.formatToSongPath('otaku-signal');
 		PlayState.SONG = Song.loadFromJson(songLowercase, songLowercase);
-		PlayState.isStoryMode = false; PlayState.storyDifficulty = 1;
-		fadeSecretUI(0, 0.1); FlxG.mouse.visible = false;
-		MusicBeatState.switchState(new PlayState());
+		PlayState.isStoryMode = false;
+		PlayState.storyDifficulty = 0;
+		FlxG.mouse.visible = false;
+		LoadingState.prepareToSong();
+		LoadingState.loadAndSwitchState(new PlayState());
 	}
 
 	function startKaoruBirthday():Void
 	{
-		secretOn = true; secretTyped = ''; selectedSomethin = true; allowMouse = false;
-		#if mobile FlxG.stage.window.textInputEnabled = false; #end
+		secretOn = true;
+		secretTyped = '';
+		isNumpadOpen = false;
+		if (numpadGroup != null) numpadGroup.visible = false;
+		selectedSomethin = true;
+		allowMouse = false;
 		if (FlxG.sound.music != null) FlxG.sound.music.stop();
 		Mods.currentModDirectory = 'eva';
+
 		var songLowercase:String = Paths.formatToSongPath('Birthday Party');
 		PlayState.SONG = Song.loadFromJson(songLowercase, songLowercase);
-		PlayState.isStoryMode = false; PlayState.storyDifficulty = 1;
-		fadeSecretUI(0, 0.1); FlxG.mouse.visible = false;
-		MusicBeatState.switchState(new PlayState());
-	}
-
-	override function beatHit():Void
-	{
-		super.beatHit();
-		if (usePlusLayout && plusLogo != null)
-			plusLogo.animation.play('bump', true);
-	}
-
-	function isMenuInputBlocked():Bool
-	{
-		if (menuItems == null)
-			return false;
-		return Reflect.field(menuItems, 'enabled') == false || Reflect.field(menuItems, 'busy') == true;
+		PlayState.isStoryMode = false;
+		PlayState.storyDifficulty = 0;
+		FlxG.mouse.visible = false;
+		LoadingState.prepareToSong();
+		LoadingState.loadAndSwitchState(new PlayState());
 	}
 
 	function changeItem(change:Int = 0)
 	{
-		if (change != 0)
-			curColumn = MainMenuColumn.CENTER;
+		if (change != 0) curColumn = CENTER;
 		curSelected = FlxMath.wrap(curSelected + change, 0, optionShit.length - 1);
 		FlxG.sound.play(Paths.sound('scrollMenu'));
 
 		for (item in menuItems)
 		{
-			if (item.animation.getByName('idle') != null)
-				item.animation.play('idle');
+			item.animation.play('idle');
 			item.centerOffsets();
 		}
 
 		var selectedItem:FlxSprite;
-		switch (curColumn)
+		switch(curColumn)
 		{
-			case MainMenuColumn.CENTER:
+			case CENTER:
 				selectedItem = menuItems.members[curSelected];
-			case MainMenuColumn.LEFT:
+			case LEFT:
 				selectedItem = leftItem;
-			case MainMenuColumn.RIGHT:
+			case RIGHT:
 				selectedItem = rightItem;
 		}
-		if (selectedItem.animation.getByName('selected') != null)
-			selectedItem.animation.play('selected');
+		selectedItem.animation.play('selected');
 		selectedItem.centerOffsets();
-		camFollow.y = usePlusLayout ? FlxG.height * 0.5 : selectedItem.getGraphicMidpoint().y;
-	}
-}
-
-class PlusMainMenuItemGroup extends FlxTypedGroup<FlxSprite>
-{
-	public function new()
-	{
-		super();
-	}
-
-	public function addItem(id:String, item:FlxSprite):FlxSprite
-	{
-		return add(item);
+		camFollow.y = selectedItem.getGraphicMidpoint().y;
 	}
 }
