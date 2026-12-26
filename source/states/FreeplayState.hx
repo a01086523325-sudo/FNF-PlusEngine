@@ -96,8 +96,12 @@ class FreeplayState extends MusicBeatState
 			return;
 		}
 
+		var vanillaWeeks:Array<String> = ['tutorial', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6', 'week7', 'weekend1'];
 		for (i in 0...WeekData.weeksList.length)
 		{
+			if (vanillaWeeks.contains(WeekData.weeksList[i].toLowerCase()))
+				continue;
+
 			if (weekIsLocked(WeekData.weeksList[i]))
 				continue;
 
@@ -342,7 +346,6 @@ class FreeplayState extends MusicBeatState
 			lerpScore = intendedScore;
 		if (Math.abs(lerpRating - intendedRating) <= 0.01)
 			lerpRating = intendedRating;
-
 
 		var shiftMult:Int = 1;
 		if ((FlxG.keys.pressed.SHIFT || touchPad.buttonZ.justPressed) && !player.playingMusic)
