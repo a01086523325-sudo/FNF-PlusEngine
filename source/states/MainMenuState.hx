@@ -191,6 +191,7 @@ class MainMenuState extends MusicBeatState
 
 			var btnBg:FlxSprite = new FlxSprite(bx, by).makeGraphic(Std.int(btnW), Std.int(btnH), btnColor);
 			btnBg.scrollFactor.set();
+			btnBg.updateHitbox();
 			numpadGroup.add(btnBg);
 			numpadBtns.push(btnBg);
 
@@ -218,6 +219,9 @@ class MainMenuState extends MusicBeatState
 		secretTyped = '';
 		updateNumpadDisplay();
 		numpadGroup.visible = true;
+		#if TOUCH_CONTROLS_ALLOWED
+		if (touchPad != null) { touchPad.visible = false; touchPad.active = false; }
+		#end
 		FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
 	}
 
@@ -227,6 +231,9 @@ class MainMenuState extends MusicBeatState
 		secretTyped = '';
 		updateNumpadDisplay();
 		numpadGroup.visible = false;
+		#if TOUCH_CONTROLS_ALLOWED
+		if (touchPad != null) { touchPad.visible = true; touchPad.active = true; }
+		#end
 		FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
 	}
 
@@ -293,54 +300,52 @@ class MainMenuState extends MusicBeatState
 				updateNumpadDisplay();
 			}
 
-			// 터치 / 마우스 클릭 처리 (상단 터치 시 숫자패드 오픈 및 버튼 판정)
-			var justTapped:Bool = FlxG.mouse.justPressed;
-			var tapX:Float = FlxG.mouse.x;
-			var tapY:Float = FlxG.mouse.y;
-
-			#if mobile
-			for (t in FlxG.touches.list)
+			// 터치 / 마우스 클릭 처리 (HaxeFlixel 내장 overlaps 판정으로 레터박스 오차 0%)
+			if (!isNumpadOpen)
 			{
-				if (t.justPressed)
+				var opened:Bool = false;
+				if (FlxG.mouse.justPressed && FlxG.mouse.screenY < 140) opened = true;
+				#if mobile
+				for (t in FlxG.touches.list)
 				{
-					justTapped = true;
-					tapX = t.x;
-					tapY = t.y;
-					break;
+					if (t.justPressed && t.screenY < 140) { opened = true; break; }
 				}
-			}
-			#end
-
-			if (justTapped)
-			{
-				if (!isNumpadOpen)
+				#end
+				if (opened)
 				{
-					if (tapY < 140)
-					{
-						openNumpad();
-						super.update(elapsed);
-						return;
-					}
-				}
-				else
-				{
-					for (i in 0...numpadBtns.length)
-					{
-						var b:FlxSprite = numpadBtns[i];
-						if (tapX >= b.x && tapX <= b.x + b.width && tapY >= b.y && tapY <= b.y + b.height)
-						{
-							handleNumpadTap(numpadLabels[i]);
-							break;
-						}
-					}
+					openNumpad();
 					super.update(elapsed);
 					return;
 				}
 			}
-
-			if (isNumpadOpen)
+			else
 			{
-				if (controls.BACK) closeNumpad();
+				var pressedBtn:Bool = false;
+				for (i in 0...numpadBtns.length)
+				{
+					var b:FlxSprite = numpadBtns[i];
+					var hit:Bool = (FlxG.mouse.justPressed && FlxG.mouse.overlaps(b));
+					#if mobile
+					if (!hit)
+					{
+						for (t in FlxG.touches.list)
+						{
+							if (t.justPressed && t.overlaps(b))
+							{
+								hit = true;
+								break;
+							}
+						}
+					}
+					#end
+					if (hit)
+					{
+						handleNumpadTap(numpadLabels[i]);
+						pressedBtn = true;
+						break;
+					}
+				}
+				if (!pressedBtn && controls.BACK) closeNumpad();
 				super.update(elapsed);
 				return;
 			}
@@ -457,7 +462,7 @@ class MainMenuState extends MusicBeatState
 				MusicBeatState.switchState(new TitleState());
 			}
 
-			if (controls.ACCEPT || (FlxG.mouse.justPressed && allowMouse && FlxG.mouse.y >= 140))
+			if (controls.ACCEPT || (FlxG.mouse.justPressed && allowMouse && FlxG.mouse.screenY >= 140))
 			{
 				FlxG.sound.play(Paths.sound('confirmMenu'));
 				selectedSomethin = true;
