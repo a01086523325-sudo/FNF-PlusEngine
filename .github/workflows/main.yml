@@ -1,108 +1,24 @@
-name: Build
+name: Build Android APK
 
 on:
   push:
     branches: [main, dev]
-  pull_request:
-    branches: [main, dev]
   workflow_dispatch:
-    inputs:
-      build_linux:
-        description: "Build Linux x64"
-        type: boolean
-        default: false
-      build_wayland:
-        description: "Build Linux x64 with native Wayland"
-        type: boolean
-        default: false
-      build_android:
-        description: "Build Android"
-        type: boolean
-        default: true
-      build_windows:
-        description: "Build Windows x64"
-        type: boolean
-        default: false
-      build_macos_intel:
-        description: "Build macOS Intel"
-        type: boolean
-        default: false
-      publish_all:
-        description: "Publish dev prerelease"
-        type: boolean
-        default: false
-      dev_build:
-        description: "Show GitHub commit build info in-game"
-        type: boolean
-        default: true
-
-permissions:
-  contents: read
-
-env:
-  APP_VERSION: 4.0.0-${{ github.run_id }}
-  HAXE_VERSION: 4.3.7
-  DEV_BUILD_TAG: dev-build
 
 jobs:
-  check_platforms:
-    name: Check Platforms
-    runs-on: ubuntu-24.04
-    outputs:
-      build_linux: ${{ steps.set_outputs.outputs.build_linux }}
-      build_wayland: ${{ steps.set_outputs.outputs.build_wayland }}
-      build_android: ${{ steps.set_outputs.outputs.build_android }}
-      build_windows: ${{ steps.set_outputs.outputs.build_windows }}
-      build_macos_intel: ${{ steps.set_outputs.outputs.build_macos_intel }}
-      publish_all: ${{ steps.set_outputs.outputs.publish_all }}
-      dev_build: ${{ steps.set_outputs.outputs.dev_build }}
-    steps:
-      - id: set_outputs
-        run: |
-          if [[ "${{ github.event_name }}" == "push" ]] || [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "build_linux=false" >> "$GITHUB_OUTPUT"
-            echo "build_wayland=false" >> "$GITHUB_OUTPUT"
-            echo "build_android=true" >> "$GITHUB_OUTPUT"
-            echo "build_windows=false" >> "$GITHUB_OUTPUT"
-            echo "build_macos_intel=false" >> "$GITHUB_OUTPUT"
-            echo "publish_all=false" >> "$GITHUB_OUTPUT"
-            if [[ "$GITHUB_REF_NAME" == "dev" || "$GITHUB_BASE_REF" == "dev" ]]; then
-              echo "dev_build=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "dev_build=false" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "build_linux=${{ inputs.build_linux }}" >> "$GITHUB_OUTPUT"
-            echo "build_wayland=${{ inputs.build_wayland }}" >> "$GITHUB_OUTPUT"
-            echo "build_android=${{ inputs.build_android }}" >> "$GITHUB_OUTPUT"
-            echo "build_windows=${{ inputs.build_windows }}" >> "$GITHUB_OUTPUT"
-            echo "build_macos_intel=${{ inputs.build_macos_intel }}" >> "$GITHUB_OUTPUT"
-            echo "publish_all=${{ inputs.publish_all }}" >> "$GITHUB_OUTPUT"
-            echo "dev_build=${{ inputs.dev_build }}" >> "$GITHUB_OUTPUT"
-          fi
-
   build_android:
-    name: Build Android (ARM64 Fast)
+    name: Build Android ARM64
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      MAVEN_CENTRAL_MIRROR: https://googleapis.com
-      MAVEN_CENTRAL_ORIGINAL: https://apache.org
-    needs: check_platforms
-    if: needs.check_platforms.outputs.build_android == 'true'
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
-          persist-credentials: false
-          show-progress: false
 
       - name: Setup Haxe
         uses: krdlab/setup-haxe@master
         with:
-          haxe-version: ${{ env.HAXE_VERSION }}
+          haxe-version: "4.3.7"
 
       - name: Setup Java
         uses: actions/setup-java@v5
@@ -110,46 +26,22 @@ jobs:
           distribution: zulu
           java-version: "21"
 
-      - name: Setup Android SDK
+      - name: Setup Android SDK & NDK
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-
-          if [[ ! -x "$SDKMANAGER" ]]; then
-            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1)"
-          fi
-
-          if [[ -z "$SDKMANAGER" || ! -x "$SDKMANAGER" ]]; then
-            echo "::error::Android sdkmanager was not found under $SDK_ROOT"
-            exit 1
-          fi
-
-          SDKMANAGER_DIR="$(dirname "$SDKMANAGER")"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1)"
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-            "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0" \
-            "ndk;27.3.13750724"
-          {
-            echo "ANDROID_HOME=$SDK_ROOT"
-            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
-            echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.3.13750724"
-            echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/27.3.13750724"
-          } >> "$GITHUB_ENV"
-          {
-            echo "$SDKMANAGER_DIR"
-            echo "$SDK_ROOT/platform-tools"
-          } >> "$GITHUB_PATH"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.3.13750724"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/27.3.13750724" >> "$GITHUB_ENV"
 
       - name: Cache Haxelib
         id: haxelib_cache
         uses: actions/cache@v4
         with:
           path: ~/haxelib
-          key: ${{ runner.os }}-plus-haxelib-v2-${{ hashFiles('setup/unish-lib.sh') }}
-          restore-keys: |
-            ${{ runner.os }}-plus-haxelib-v2-
+          key: ${{ runner.os }}-simple-haxelib-${{ hashFiles('setup/unish-lib.sh') }}
 
       - name: Install libraries
         if: steps.haxelib_cache.outputs.cache-hit != 'true'
@@ -159,160 +51,38 @@ jobs:
           chmod +x ./setup/unish-lib.sh
           ./setup/unish-lib.sh
 
-      - name: Configure Gradle dependency and plugin repositories
-        id: gradle_templates
-        run: |
-          haxelib setup ~/haxelib
-          lime_root="$(haxelib config | sed -n '1{s/\r$//;p;}')/lime/git"
-          templates="$lime_root/templates/android"
-          test -f "$templates/template/build.gradle.kts"
-          echo "revision=$(git -C "$lime_root" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          python3 - "$templates" <<'PYTHON'
-          import re
-          import sys
-          from pathlib import Path
-
-          root = Path(sys.argv[1])
-          pattern = re.compile(r'(?m)^([ \t]*)mavenCentral\([ \t]*\)[ \t]*$')
-          count = 0
-          for path in sorted(root.rglob('*.gradle.kts')):
-              original = path.read_text(encoding='utf-8')
-              replacement = (
-                  r'\1maven { url = uri(System.getenv("PLUS_MAVEN_CENTRAL_URL") '
-                  r'?: "https://googleapis.com") }'
-              )
-              patched, matches = pattern.subn(replacement, original)
-              if matches:
-                  path.write_text(patched, encoding='utf-8')
-                  count += matches
-                  print(f'{path.relative_to(root)}: {matches} Maven Central declarations')
-          if not count:
-              print('Maven Central already patched in cached Lime templates')
-
-          settings = root / 'template/settings.gradle.kts'
-          original = settings.read_text(encoding='utf-8')
-          if not re.search(r'\bpluginManagement\s*\{', original):
-              plugin_management = """pluginManagement {
-              repositories {
-                  maven { url = uri(System.getenv("PLUS_MAVEN_CENTRAL_URL") ?: "https://googleapis.com") }
-                  google()
-              }
-              resolutionStrategy {
-                  eachPlugin {
-                      if (requested.id.id == "org.jetbrains.kotlin.plugin.compose") {
-                          useModule("org.jetbrains.kotlin:compose-compiler-gradle-plugin:${requested.version}")
-                      }
-                  }
-              }
-          }
-
-          """
-              settings.write_text(plugin_management + original, encoding='utf-8')
-              print('Configured pluginManagement in settings.gradle.kts')
-          else:
-              print('pluginManagement already configured in cached Lime templates')
-          PYTHON
-
-      - name: Cache Gradle downloads
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/wrapper/dists
-          key: ${{ runner.os }}-plus-gradle-v2-${{ steps.gradle_templates.outputs.revision }}-${{ hashFiles('Project.xml', 'setup/unish-lib.sh') }}
-          restore-keys: |
-            ${{ runner.os }}-plus-gradle-v2-${{ steps.gradle_templates.outputs.revision }}-
-            ${{ runner.os }}-plus-gradle-v2-
-
       - name: Configure Lime
         run: |
+          haxelib setup ~/haxelib
           haxelib run lime setup android
           haxelib run lime config ANDROID_SDK "$ANDROID_SDK_ROOT"
-          haxelib run lime config ANDROID_NDK_ROOT "$ANDROID_SDK_ROOT/ndk/27.3.13750724"
+          haxelib run lime config ANDROID_NDK_ROOT "$ANDROID_NDK_ROOT"
           haxelib run lime config JAVA_HOME "$JAVA_HOME"
 
-      - name: Cache HXCPP Object Files (Fast Incremental Build)
+      - name: Cache HXCPP Objects
         uses: actions/cache@v4
         with:
-          path: |
-            export/release/android/obj
-            ~/.hxcpp_cache
-          key: ${{ runner.os }}-plus-hxcpp-arm64-${{ hashFiles('Project.xml', 'setup/unish-lib.sh') }}-${{ github.run_id }}
+          path: export/release/android/obj
+          key: ${{ runner.os }}-simple-obj-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-plus-hxcpp-arm64-${{ hashFiles('Project.xml', 'setup/unish-lib.sh') }}-
-            ${{ runner.os }}-plus-hxcpp-arm64-
+            ${{ runner.os }}-simple-obj-
 
-      - name: Prepare build
+      - name: Build Android APK
         run: |
           printf '%s\n' "${{ github.run_id }}" > VERSION
           cat > source/backend/BuildInfoGenerated.hx <<'EOF'
           package backend;
-
-          class BuildInfoGenerated
-          {
-          	public static inline final githubDevBuild:Bool = ${{ needs.check_platforms.outputs.dev_build == 'true' }};
+          class BuildInfoGenerated {
+          	public static inline final githubDevBuild:Bool = false;
           	public static inline final commit:String = "${{ github.sha }}";
           	public static inline final runId:String = "${{ github.run_id }}";
           }
           EOF
+          haxelib run lime build Project.xml android -D officialBuild -release -ONLY_ARM64 -DHXCPP_IGNORE_WARNINGS
 
-      - name: Build
-        id: android_build
-        run: |
-          set -o pipefail
-          probe() {
-            local base="$1" artifact
-            for artifact in kotlin-gradle-plugin compose-compiler-gradle-plugin kotlin-gradle-plugins-bom; do
-              curl --fail --silent --show-error --location --connect-timeout 10 --max-time 30 \
-                --output /dev/null "${base}org/jetbrains/kotlin/${artifact}/2.1.0/${artifact}-2.1.0.pom" || return 1
-            done
-          }
-
-          build_android() {
-            local gradle_root
-            haxelib run lime update Project.xml android --app-version="${APP_VERSION}" \
-              -D officialBuild -release -ONLY_ARM64 -DHXCPP_IGNORE_WARNINGS || return $?
-            gradle_root="$(find export/release -type f -path '*/bin/gradlew' -print -quit)"
-            if [[ -z "$gradle_root" ]]; then
-              echo "::error::Lime did not generate the Android Gradle wrapper"
-              return 1
-            fi
-            gradle_root="$(dirname "$gradle_root")"
-            (cd "$gradle_root" && bash ./gradlew :app:help --no-configure-on-demand) || return $?
-            haxelib run lime build Project.xml android --app-version="${APP_VERSION}" \
-              -D officialBuild -release -ONLY_ARM64 -DHXCPP_IGNORE_WARNINGS
-          }
-
-          repository="$MAVEN_CENTRAL_MIRROR"
-          if ! probe "$repository"; then
-            if probe "$MAVEN_CENTRAL_ORIGINAL"; then
-              repository="$MAVEN_CENTRAL_ORIGINAL"
-            fi
-          fi
-
-          for attempt in 1 2 3; do
-            echo "Android attempt $attempt/3; Maven Central: $repository"
-            log="$RUNNER_TEMP/android-build-$attempt.log"
-            if PLUS_MAVEN_CENTRAL_URL="$repository" build_android 2>&1 | tee "$log"; then
-              exit 0
-            fi
-
-            if grep -Eqi 'status code (429|502|503|504)|Too Many Requests|Service Unavailable|Read timed out|Connection timed out|Connection reset' "$log"; then
-              sleep "$((60 * attempt + RANDOM % 21))"
-            else
-              exit 1
-            fi
-          done
-
-      - name: Package artifact
-        run: |
-          mkdir -p dist
-          cp export/release/android/bin/app/build/outputs/apk/release/*.apk dist/FNF-PlusEngine-android-arm64-v8a.apk
-
-      - name: Upload Android arm64-v8a
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: android-arm64-v8a-artifact
-          path: dist/FNF-PlusEngine-android-arm64-v8a.apk
+          path: export/release/android/bin/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-          compression-level: 0
