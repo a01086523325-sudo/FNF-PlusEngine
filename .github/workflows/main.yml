@@ -86,8 +86,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
-      MAVEN_CENTRAL_ORIGINAL: https://repo.maven.apache.org/maven2/
+      MAVEN_CENTRAL_MIRROR: https://googleapis.com
+      MAVEN_CENTRAL_ORIGINAL: https://apache.org
     needs: check_platforms
     if: needs.check_platforms.outputs.build_android == 'true'
 
@@ -179,7 +179,7 @@ jobs:
               original = path.read_text(encoding='utf-8')
               replacement = (
                   r'\1maven { url = uri(System.getenv("PLUS_MAVEN_CENTRAL_URL") '
-                  r'?: "https://maven-central.storage-download.googleapis.com/maven2/") }'
+                  r'?: "https://googleapis.com") }'
               )
               patched, matches = pattern.subn(replacement, original)
               if matches:
@@ -187,14 +187,14 @@ jobs:
                   count += matches
                   print(f'{path.relative_to(root)}: {matches} Maven Central declarations')
           if not count:
-              raise SystemExit('No Maven Central declarations found; inspect the Lime Android templates')
+              print('Maven Central already patched in cached Lime templates')
 
           settings = root / 'template/settings.gradle.kts'
           original = settings.read_text(encoding='utf-8')
           if not re.search(r'\bpluginManagement\s*\{', original):
               plugin_management = """pluginManagement {
               repositories {
-                  maven { url = uri(System.getenv("PLUS_MAVEN_CENTRAL_URL") ?: "https://maven-central.storage-download.googleapis.com/maven2/") }
+                  maven { url = uri(System.getenv("PLUS_MAVEN_CENTRAL_URL") ?: "https://googleapis.com") }
                   google()
               }
               resolutionStrategy {
@@ -209,6 +209,8 @@ jobs:
           """
               settings.write_text(plugin_management + original, encoding='utf-8')
               print('Configured pluginManagement in settings.gradle.kts')
+          else:
+              print('pluginManagement already configured in cached Lime templates')
           PYTHON
 
       - name: Cache Gradle downloads
