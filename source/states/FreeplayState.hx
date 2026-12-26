@@ -49,6 +49,14 @@ class FreeplayState extends MusicBeatState
 	var bottomText:FlxText;
 	var bottomBG:FlxSprite;
 
+	// 모바일 터치 전용 BOT/MODS 버튼 및 드래그 스크롤 변수
+	var modsTouchBtn:FlxSprite;
+	var modsTouchTxt:FlxText;
+	var touchStartY:Float = 0;
+	var touchAccumY:Float = 0;
+	var isTouchDragging:Bool = false;
+	var didTouchDrag:Bool = false;
+
 	public static var vocals:FlxSound = null;
 	public static var opponentVocals:FlxSound = null;
 
@@ -155,6 +163,22 @@ class FreeplayState extends MusicBeatState
 
 		add(scoreText);
 
+		// 오른쪽 상단 점수판 아래 BOT / MODS 터치 버튼 추가
+		var btnW:Int = 180;
+		var btnH:Int = 46;
+		var btnX:Float = FlxG.width - btnW - 14;
+		var btnY:Float = 78;
+
+		modsTouchBtn = new FlxSprite(btnX, btnY).makeGraphic(btnW, btnH, 0xCC121420);
+		modsTouchBtn.scrollFactor.set();
+		modsTouchBtn.updateHitbox();
+		add(modsTouchBtn);
+
+		modsTouchTxt = new FlxText(btnX, btnY + 11, btnW, 'BOT / MODS', 20);
+		modsTouchTxt.setFormat(Paths.font("vcr.ttf"), 20, 0xFF70FF98, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+		modsTouchTxt.scrollFactor.set();
+		add(modsTouchTxt);
+
 		missingTextBG = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, FlxColor.BLACK);
 		missingTextBG.alpha = 0.6;
 		missingTextBG.visible = false;
@@ -180,7 +204,7 @@ class FreeplayState extends MusicBeatState
 		bottomBG.alpha = 0.6;
 		add(bottomBG);
 
-		var leText:String = "Press CTRL to open the Gameplay Changers Menu / Press RESET to Reset your Score and Accuracy.";
+		var leText:String = "Swipe Up/Down to Scroll / Tap Screen to Play / Tap BOT/MODS for Botplay";
 		bottomString = leText;
 		var size:Int = 16;
 		bottomText = new FlxText(bottomBG.x, bottomBG.y + 4, FlxG.width, leText, size);
@@ -252,6 +276,48 @@ class FreeplayState extends MusicBeatState
 	var holdTime:Float = 0;
 	var stopMusicPlay:Bool = false;
 
+	function startSelectedSong():Void
+	{
+		persistentUpdate = false;
+		var songLowercase:String = Paths.formatToSongPath(songs[curSelected].songName);
+		var poop:String = Highscore.formatSong(songLowercase, curDifficulty);
+
+		try
+		{
+			Song.loadFromJson(poop, songLowercase);
+			PlayState.isStoryMode = false;
+			PlayState.storyDifficulty = curDifficulty;
+		}
+		catch(e:haxe.Exception)
+		{
+			persistentUpdate = true;
+			var errorStr:String = e.message;
+			if(errorStr.contains('There is no TEXT asset with an ID of')) errorStr = 'Missing file: ' + errorStr.substring(errorStr.indexOf(songLowercase), errorStr.length-1);
+			else errorStr += '\n\n' + e.stack;
+
+			missingText.text = 'ERROR WHILE LOADING CHART:\n$errorStr';
+			missingText.screenCenter(Y);
+			missingText.visible = true;
+			missingTextBG.visible = true;
+			FlxG.sound.play(Paths.sound('cancelMenu'));
+			return;
+		}
+
+		@:privateAccess
+		if(PlayState._lastLoadedModDirectory != Mods.currentModDirectory)
+		{
+			Paths.freeGraphicsFromMemory();
+		}
+		LoadingState.prepareToSong();
+		LoadingState.loadAndSwitchState(new PlayState());
+		#if !SHOW_LOADING_SCREEN FlxG.sound.music.stop(); #end
+		stopMusicPlay = true;
+
+		#if (MODS_ALLOWED && DISCORD_ALLOWED)
+		DiscordClient.loadModRPC();
+		#end
+	}
+
 	override function update(elapsed:Float)
 	{
 		if(WeekData.weeksList.length < 1)
@@ -276,10 +342,93 @@ class FreeplayState extends MusicBeatState
 			ratingSplit[1] += '0';
 
 		var shiftMult:Int = 1;
-		if(FlxG.keys.pressed.SHIFT #if TOUCH_CONTROLS_ALLOWED || touchPad.buttonZ.pressed #end) shiftMult = 3;
+		if(FlxG.keys.pressed.SHIFT #if TOUCH_CONTROLS_ALLOWED || (touchPad != null && touchPad.buttonZ.pressed) #end) shiftMult = 3;
 
 		scoreText.text = 'PERSONAL BEST: ' + lerpScore + ' (' + ratingSplit.join('.') + '%)';
 		positionHighscore();
+
+		// 터치 / 마우스 기반 버튼 클릭, 드래그 스크롤, 탭 곡 시작 처리
+		var handledPointer:Bool = false;
+
+		#if mobile
+		for (t in FlxG.touches.list)
+		{
+			if (t.justPressed)
+			{
+				if (modsTouchBtn != null && t.overlaps(modsTouchBtn))
+				{
+					persistentUpdate = false;
+					openSubState(new GameplayChangersSubstate());
+					handledPointer = true;
+					break;
+				}
+				if (scoreBG != null && t.overlaps(scoreBG))
+				{
+					changeDiff(1);
+					_updateSongLastDifficulty();
+					handledPointer = true;
+					break;
+				}
+				touchStartY = t.screenY;
+				touchAccumY = 0;
+				isTouchDragging = true;
+				didTouchDrag = false;
+			}
+			else if (t.pressed && isTouchDragging)
+			{
+				var dy:Float = t.screenY - touchStartY;
+				touchStartY = t.screenY;
+				touchAccumY += dy;
+				if (Math.abs(touchAccumY) >= 48)
+				{
+					didTouchDrag = true;
+					var steps:Int = Std.int(touchAccumY / 48);
+					changeSelection(-steps);
+					touchAccumY -= steps * 48;
+				}
+			}
+			else if (t.justReleased && isTouchDragging)
+			{
+				isTouchDragging = false;
+				if (!didTouchDrag && songs.length > 0)
+				{
+					var onTouchPad:Bool = false;
+					#if TOUCH_CONTROLS_ALLOWED
+					if (touchPad != null && t.overlaps(touchPad)) onTouchPad = true;
+					#end
+					if (!onTouchPad)
+					{
+						startSelectedSong();
+						handledPointer = true;
+					}
+				}
+				didTouchDrag = false;
+			}
+		}
+		#else
+		if (FlxG.mouse.justPressed)
+		{
+			if (modsTouchBtn != null && FlxG.mouse.overlaps(modsTouchBtn))
+			{
+				persistentUpdate = false;
+				openSubState(new GameplayChangersSubstate());
+				handledPointer = true;
+			}
+			else if (scoreBG != null && FlxG.mouse.overlaps(scoreBG))
+			{
+				changeDiff(1);
+				_updateSongLastDifficulty();
+				handledPointer = true;
+			}
+		}
+		#end
+
+		if (handledPointer)
+		{
+			updateTexts(elapsed);
+			super.update(elapsed);
+			return;
+		}
 		
 		if(songs.length > 1)
 		{
@@ -334,61 +483,23 @@ class FreeplayState extends MusicBeatState
 			_updateSongLastDifficulty();
 		}
 
-		if (controls.BACK)
+		if (controls.BACK #if TOUCH_CONTROLS_ALLOWED || (touchPad != null && touchPad.buttonB.justPressed) #end)
 		{
 			persistentUpdate = false;
 			FlxG.sound.play(Paths.sound('cancelMenu'));
 			MusicBeatState.switchState(new MainMenuState());
 		}
 
-		if(FlxG.keys.justPressed.CONTROL #if TOUCH_CONTROLS_ALLOWED || touchPad.buttonC.justPressed #end)
+		if(FlxG.keys.justPressed.CONTROL #if TOUCH_CONTROLS_ALLOWED || (touchPad != null && touchPad.buttonC.justPressed) #end)
 		{
 			persistentUpdate = false;
 			openSubState(new GameplayChangersSubstate());
 		}
-		else if (controls.ACCEPT)
+		else if (controls.ACCEPT #if TOUCH_CONTROLS_ALLOWED || (touchPad != null && touchPad.buttonA.justPressed) #end)
 		{
-			persistentUpdate = false;
-			var songLowercase:String = Paths.formatToSongPath(songs[curSelected].songName);
-			var poop:String = Highscore.formatSong(songLowercase, curDifficulty);
-
-			try
-			{
-				Song.loadFromJson(poop, songLowercase);
-				PlayState.isStoryMode = false;
-				PlayState.storyDifficulty = curDifficulty;
-			}
-			catch(e:haxe.Exception)
-			{
-				var errorStr:String = e.message;
-				if(errorStr.contains('There is no TEXT asset with an ID of')) errorStr = 'Missing file: ' + errorStr.substring(errorStr.indexOf(songLowercase), errorStr.length-1);
-				else errorStr += '\n\n' + e.stack;
-
-				missingText.text = 'ERROR WHILE LOADING CHART:\n$errorStr';
-				missingText.screenCenter(Y);
-				missingText.visible = true;
-				missingTextBG.visible = true;
-				FlxG.sound.play(Paths.sound('cancelMenu'));
-
-				super.update(elapsed);
-				return;
-			}
-
-			@:privateAccess
-			if(PlayState._lastLoadedModDirectory != Mods.currentModDirectory)
-			{
-				Paths.freeGraphicsFromMemory();
-			}
-			LoadingState.prepareToSong();
-			LoadingState.loadAndSwitchState(new PlayState());
-			#if !SHOW_LOADING_SCREEN FlxG.sound.music.stop(); #end
-			stopMusicPlay = true;
-
-			#if (MODS_ALLOWED && DISCORD_ALLOWED)
-			DiscordClient.loadModRPC();
-			#end
+			startSelectedSong();
 		}
-		else if(controls.RESET #if TOUCH_CONTROLS_ALLOWED || touchPad.buttonY.justPressed #end)
+		else if(controls.RESET #if TOUCH_CONTROLS_ALLOWED || (touchPad != null && touchPad.buttonY.justPressed) #end)
 		{
 			persistentUpdate = false;
 			openSubState(new ResetScoreSubState(songs[curSelected].songName, curDifficulty, songs[curSelected].songCharacter));
