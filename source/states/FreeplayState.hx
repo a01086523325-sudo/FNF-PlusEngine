@@ -76,11 +76,9 @@ class FreeplayState extends MusicBeatState
 		PlayState.isStoryMode = false;
 		WeekData.reloadWeekFiles(false);
 
-		// 기본 프나펑 위크를 제외한 모든 모드 위크 클리어 시 히든곡 자동 해금
 		checkAllModWeeksCleared();
 
 		#if DISCORD_ALLOWED
-		// Updating Discord Rich Presence
 		DiscordClient.changePresence(Language.getPhrase('freeplay.presence', 'In the Menus'), null);
 		#end
 
@@ -119,7 +117,6 @@ class FreeplayState extends MusicBeatState
 				var songName:String = song[0];
 				var songLower:String = Paths.formatToSongPath(songName);
 
-				// Midnight Signal 히든곡 숨김 조건 (해금 전에는 프리플레이에 미표시)
 				if ((songLower == 'midnight-signal' || songLower == 'midnightsignal') && FlxG.save.data.otakuSignalCleared != true)
 				{
 					continue;
@@ -319,41 +316,6 @@ class FreeplayState extends MusicBeatState
 
 	var stopMusicPlay:Bool = false;
 
-	function startCurrentSong(elapsed:Float):Void
-	{
-		persistentUpdate = false;
-
-		var songLowercase:String = Paths.formatToSongPath(songs[curSelected].songName);
-		var poop:String = Highscore.formatSong(songLowercase, curDifficulty);
-
-		if (!loadChartWithChecker(poop, songLowercase))
-		{
-			persistentUpdate = true;
-			updateTexts(elapsed);
-			super.update(elapsed);
-			return;
-		}
-		PlayState.isStoryMode = false;
-		PlayState.storyDifficulty = curDifficulty;
-		trace('CURRENT WEEK: ' + WeekData.getWeekFileName());
-		@:privateAccess
-		if (PlayState._lastLoadedModDirectory != Mods.currentModDirectory)
-		{
-			trace('CHANGED MOD DIRECTORY, RELOADING STUFF');
-			Paths.freeGraphicsFromMemory();
-		}
-		LoadingState.returnState = FreeplayStateSelector.create();
-		LoadingState.prepareToSong();
-		LoadingState.loadAndSwitchState(new PlayState());
-		#if !SHOW_LOADING_SCREEN FlxG.sound.music.stop(); #end
-		stopMusicPlay = true;
-
-		destroyFreeplayVocals();
-		#if (MODS_ALLOWED && DISCORD_ALLOWED)
-		DiscordClient.loadModRPC();
-		#end
-	}
-
 	override function update(elapsed:Float)
 	{
 		#if (MODS_ALLOWED && sys && !mobile)
@@ -399,22 +361,6 @@ class FreeplayState extends MusicBeatState
 			scoreText.text = Language.getPhrase('freeplay.score.personal_best', 'PERSONAL BEST: {1} ({2})',
 				[lerpScore, AccuracyTools.format(lerpRating)]);
 			positionHighscore();
-
-			// PlusEngine 순정 TouchScrollHandler 연결 (손가락 드래그 스크롤 + 곡 터치 선택/시작)
-			if (freeplayTouchInputBlockTime <= 0)
-			{
-				var touchRes = touchHandler.update(curSelected, songs.length, getTouchSongAt);
-				if (touchRes.selectionChanged)
-				{
-					curSelected = touchRes.newSelection;
-					changeSelection();
-				}
-				if (touchRes.activated)
-				{
-					startCurrentSong(elapsed);
-					return;
-				}
-			}
 
 			if (songs.length > 1)
 			{
@@ -581,7 +527,37 @@ class FreeplayState extends MusicBeatState
 		}
 		else if ((controls.ACCEPT || touchPad.buttonA.justPressed) && !player.playingMusic)
 		{
-			startCurrentSong(elapsed);
+			persistentUpdate = false;
+
+			var songLowercase:String = Paths.formatToSongPath(songs[curSelected].songName);
+			var poop:String = Highscore.formatSong(songLowercase, curDifficulty);
+
+			if (!loadChartWithChecker(poop, songLowercase))
+			{
+				persistentUpdate = true;
+				updateTexts(elapsed);
+				super.update(elapsed);
+				return;
+			}
+			PlayState.isStoryMode = false;
+			PlayState.storyDifficulty = curDifficulty;
+			trace('CURRENT WEEK: ' + WeekData.getWeekFileName());
+			@:privateAccess
+			if (PlayState._lastLoadedModDirectory != Mods.currentModDirectory)
+			{
+				trace('CHANGED MOD DIRECTORY, RELOADING STUFF');
+				Paths.freeGraphicsFromMemory();
+			}
+			LoadingState.returnState = FreeplayStateSelector.create();
+			LoadingState.prepareToSong();
+			LoadingState.loadAndSwitchState(new PlayState());
+			#if !SHOW_LOADING_SCREEN FlxG.sound.music.stop(); #end
+			stopMusicPlay = true;
+
+			destroyFreeplayVocals();
+			#if (MODS_ALLOWED && DISCORD_ALLOWED)
+			DiscordClient.loadModRPC();
+			#end
 		}
 		else if ((controls.RESET || touchPad.buttonY.justPressed) && !player.playingMusic)
 		{
