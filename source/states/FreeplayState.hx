@@ -1,897 +1,669 @@
 package states;
 
-import backend.WeekData;
-import backend.Highscore;
+import flixel.FlxObject;
+import flixel.addons.transition.FlxTransitionableState;
+import flixel.effects.FlxFlicker;
+import lime.app.Application;
+import states.editors.MasterEditorMenu;
+import options.OptionsState;
 import backend.Song;
-import backend.SongChecker;
-import backend.SongChecker.SongCheckReport;
-import backend.SongChecker.SongCheckSeverity;
-import backend.SongLoadMetrics;
-import haxe.Timer;
-import backend.AccuracyTools;
-import objects.HealthIcon;
-import objects.MusicPlayerPsych;
-import options.GameplayChangersSubstate;
-import substates.ResetScoreSubState;
-import mobile.input.TouchScrollHandler;
-import flixel.math.FlxMath;
-import flixel.util.FlxDestroyUtil;
-import openfl.utils.Assets;
-#if (MODS_ALLOWED && sys)
-import sys.FileSystem;
-import sys.io.File;
-import haxe.io.Path;
-#end
-#if (MODS_ALLOWED && sys && !mobile)
-import objects.ModImportOverlay;
-#end
-import haxe.Json;
+import states.PlayState;
 
-class FreeplayState extends MusicBeatState
+enum MainMenuColumn {
+	LEFT;
+	CENTER;
+	RIGHT;
+}
+
+class MainMenuState extends MusicBeatState
 {
-	var songs:Array<SongMetadataPsych> = [];
+	public static var psychEngineVersion:String = '1.0.4'; // This is also used for Discord RPC
+	public static var plusEngineVersion:String = '1.3.0';
+	public static var curSelected:Int = 0;
+	public static var curColumn:MainMenuColumn = CENTER;
+	var allowMouse:Bool = true; //Turn this off to block mouse movement in menus
 
-	var selector:FlxText;
+	var menuItems:FlxTypedGroup<FlxSprite>;
+	var leftItem:FlxSprite;
+	var rightItem:FlxSprite;
 
-	private static var curSelected:Int = 0;
+	//Centered/Text options
+	var optionShit:Array<String> = [
+		'story_mode',
+		'freeplay',
+		#if MODS_ALLOWED 'mods', #end
+		'credits'
+	];
 
-	var lerpSelected:Float = 0;
-	var curDifficulty:Int = -1;
+	var leftOption:String = #if ACHIEVEMENTS_ALLOWED 'achievements' #else null #end;
+	var rightOption:String = 'options';
 
-	private static var lastDifficultyName:String = Difficulty.getDefault();
+	var magenta:FlxSprite;
+	var camFollow:FlxObject;
 
-	var scoreBG:FlxSprite;
-	var scoreText:FlxText;
-	var diffText:FlxText;
-	var lerpScore:Int = 0;
-	var lerpRating:Float = 0;
-	var intendedScore:Int = 0;
-	var intendedRating:Float = 0;
+	// 상단 검은 창 & 커스텀 숫자패드 UI
+	var bdayBox:FlxSprite;
+	var bdayPrompt:FlxText;
+	var bdayInput:FlxText;
+	var secretTyped:String = '';
+	var secretOn:Bool = false;
 
-	private var grpSongs:FlxTypedGroup<Alphabet>;
-	private var curPlaying:Bool = false;
-
-	private var iconArray:Array<HealthIcon> = [];
-
-	var bg:FlxSprite;
-	var intendedColor:Int;
-
-	var missingTextBG:FlxSprite;
-	var missingText:FlxText;
-
-	var bottomString:String;
-	var bottomText:FlxText;
-	var bottomBG:FlxSprite;
-
-	var player:MusicPlayerPsych;
-	var freeplayTouchInputBlockTime:Float = 0;
-	var touchHandler:TouchScrollHandler = new TouchScrollHandler();
-	#if (MODS_ALLOWED && sys && !mobile)
-	var modImportOverlay:ModImportOverlay = null;
-	#end
-
-	// ===== Hidden song (Midnight Signal) =====
-	static inline final HIDDEN_SONG_NAME:String = 'Midnight Signal';
-	static inline final HIDDEN_SONG_WEEK:String = 'midnight-unlock';
-	static inline final HIDDEN_SONG_UNLOCK_WEEK:String = 'otaku-0717';
-	static inline final HIDDEN_SONG_FOLDER:String = 'eva';
-	static inline final HIDDEN_SONG_CHAR:String = 'ocblack';
-	static final HIDDEN_SONG_COLOR:Int = 0xFF2FA7A0;
-
-	static final nonAlnumPattern:EReg = ~/[^a-z0-9]/g;
+	var numpadGroup:FlxTypedGroup<FlxSprite>;
+	var numpadBtns:Array<FlxSprite> = [];
+	var numpadLabels:Array<String> = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '지움', '0', '닫기'];
+	var isNumpadOpen:Bool = false;
 
 	override function create()
 	{
-		persistentUpdate = true;
-		PlayState.isStoryMode = false;
-		WeekData.reloadWeekFiles(false);
-
-		var midnightUnlocked:Bool = isHiddenSongUnlocked();
+		#if MODS_ALLOWED
+		Mods.pushGlobalMods();
+		#end
+		Mods.loadTopMod();
 
 		#if DISCORD_ALLOWED
 		// Updating Discord Rich Presence
-		DiscordClient.changePresence(Language.getPhrase('freeplay.presence', 'In the Menus'), null);
+		DiscordClient.changePresence("In the Menus", null);
 		#end
 
-		final accept:String = (controls.mobileC) ? "A" : "ACCEPT";
-		final reject:String = (controls.mobileC) ? "B" : "BACK";
+		persistentUpdate = persistentDraw = true;
 
-		if (WeekData.weeksList.length < 1)
-		{
-			FlxTransitionableState.skipNextTransIn = true;
-			persistentUpdate = false;
-			MusicBeatState.switchStateFactory(() -> new states.ErrorState(Language.getPhrase('freeplay.errors.no_weeks',
-				'NO WEEKS ADDED FOR FREEPLAY\n\nPress {1} to go to the Week Editor Menu.\nPress {2} to return to Main Menu.', [accept, reject]),
-				function() MusicBeatState.switchStateFactory(() -> new states.editors.WeekEditorState(), states.editors.WeekEditorState),
-				function() MusicBeatState.switchState(MainMenuStateSelector.create())), states.ErrorState);
-			return;
-		}
-
-		for (i in 0...WeekData.weeksList.length)
-		{
-			var weekName:String = WeekData.weeksList[i];
-			var isMidnightWeek:Bool = (StringTools.trim(weekName.toLowerCase()) == HIDDEN_SONG_WEEK);
-
-			if (isMidnightWeek && !midnightUnlocked)
-				continue;
-			if (weekIsLocked(weekName) && !(isMidnightWeek && midnightUnlocked))
-				continue;
-
-			var leWeek:WeekData = WeekData.weeksLoaded.get(weekName);
-			var leSongs:Array<String> = [];
-			var leChars:Array<String> = [];
-
-			for (j in 0...leWeek.songs.length)
-			{
-				leSongs.push(leWeek.songs[j][0]);
-				leChars.push(leWeek.songs[j][1]);
-			}
-
-			WeekData.setDirectoryFromWeek(leWeek);
-			for (song in leWeek.songs)
-			{
-				if (!midnightUnlocked && isHiddenSong(Std.string(song[0])))
-					continue;
-
-				var colors:Array<Int> = song[2];
-				if (colors == null || colors.length < 3)
-				{
-					colors = [146, 113, 253];
-				}
-				addSong(song[0], i, song[1], FlxColor.fromRGB(colors[0], colors[1], colors[2]));
-			}
-		}
-		Mods.loadTopMod();
-
-		if (midnightUnlocked && !isSongAlreadyListed(HIDDEN_SONG_NAME))
-		{
-			var midnightWeekIndex:Int = findWeekWithSong(HIDDEN_SONG_NAME);
-			if (midnightWeekIndex < 0) midnightWeekIndex = findWeekWithSong('otaku-signal');
-			if (midnightWeekIndex < 0) midnightWeekIndex = findWeekWithSong(HIDDEN_SONG_UNLOCK_WEEK);
-			if (midnightWeekIndex < 0) midnightWeekIndex = 0;
-
-			var oldModDirectory:String = Mods.currentModDirectory;
-			Mods.currentModDirectory = HIDDEN_SONG_FOLDER;
-			addSong(HIDDEN_SONG_NAME, midnightWeekIndex, HIDDEN_SONG_CHAR, HIDDEN_SONG_COLOR);
-			Mods.currentModDirectory = oldModDirectory;
-		}
-
-		if (songs.length < 1)
-		{
-			FlxTransitionableState.skipNextTransIn = true;
-			persistentUpdate = false;
-			MusicBeatState.switchStateFactory(() -> new states.ErrorState('NO SONGS IN FREEPLAY\n\nEvery week is hidden or locked.\nPress ' + accept + ' to go to the Week Editor Menu.\nPress ' + reject + ' to return to Main Menu.',
-				function() MusicBeatState.switchStateFactory(() -> new states.editors.WeekEditorState(), states.editors.WeekEditorState),
-				function() MusicBeatState.switchState(MainMenuStateSelector.create())), states.ErrorState);
-			return;
-		}
-
-		bg = new FlxSprite().loadGraphic(Paths.image('menuDesat'));
+		var yScroll:Float = 0.25;
+		var bg:FlxSprite = new FlxSprite(-80).loadGraphic(Paths.image('menuBG'));
 		bg.antialiasing = ClientPrefs.data.antialiasing;
-		add(bg);
+		bg.scrollFactor.set(0, yScroll);
+		bg.setGraphicSize(Std.int(bg.width * 1.175));
+		bg.updateHitbox();
 		bg.screenCenter();
+		add(bg);
 
-		grpSongs = new FlxTypedGroup<Alphabet>();
-		add(grpSongs);
+		camFollow = new FlxObject(0, 0, 1, 1);
+		add(camFollow);
 
-		for (i in 0...songs.length)
+		magenta = new FlxSprite(-80).loadGraphic(Paths.image('menuDesat'));
+		magenta.antialiasing = ClientPrefs.data.antialiasing;
+		magenta.scrollFactor.set(0, yScroll);
+		magenta.setGraphicSize(Std.int(magenta.width * 1.175));
+		magenta.updateHitbox();
+		magenta.screenCenter();
+		magenta.visible = false;
+		magenta.color = 0xFFfd719b;
+		add(magenta);
+
+		menuItems = new FlxTypedGroup<FlxSprite>();
+		add(menuItems);
+
+		for (num => option in optionShit)
 		{
-			var songText:Alphabet = new Alphabet(90, 320, songs[i].songName, true);
-			songText.targetY = i;
-			grpSongs.add(songText);
-
-			songText.scaleX = Math.min(1, 980 / songText.width);
-			songText.snapToPosition();
-
-			Mods.currentModDirectory = songs[i].folder;
-			var icon:HealthIcon = new HealthIcon(songs[i].songCharacter);
-			icon.sprTracker = songText;
-
-			songText.visible = songText.active = songText.isMenuItem = false;
-			icon.visible = icon.active = false;
-
-			iconArray.push(icon);
-			add(icon);
+			var item:FlxSprite = createMenuItem(option, 0, (num * 140) + 90);
+			item.y += (4 - optionShit.length) * 70; // Offsets for when you have anything other than 4 items
+			item.screenCenter(X);
 		}
 
-		WeekData.setDirectoryFromWeek();
+		if (leftOption != null)
+			leftItem = createMenuItem(leftOption, 60, 490);
+		if (rightOption != null)
+		{
+			rightItem = createMenuItem(rightOption, FlxG.width - 60, 490);
+			rightItem.x -= rightItem.width;
+		}
 
-		scoreText = new FlxText(FlxG.width * 0.7, 5, 0, "", 32);
-		scoreText.setFormat(Paths.font("vcr.ttf"), 32, FlxColor.WHITE, RIGHT);
+		var plusVer:FlxText = new FlxText(12, FlxG.height - 64, 0, "Plus Engine v" + plusEngineVersion, 12);
+		plusVer.scrollFactor.set();
+		plusVer.setFormat("VCR OSD Mono", 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+		add(plusVer);
+		var psychVer:FlxText = new FlxText(12, FlxG.height - 44, 0, "Psych Engine v" + psychEngineVersion, 12);
+		psychVer.scrollFactor.set();
+		psychVer.setFormat("VCR OSD Mono", 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+		add(psychVer);
+		var fnfVer:FlxText = new FlxText(12, FlxG.height - 24, 0, "Friday Night Funkin' v" + Application.current.meta.get('version'), 12);
+		fnfVer.scrollFactor.set();
+		fnfVer.setFormat("VCR OSD Mono", 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+		add(fnfVer);
 
-		scoreBG = new FlxSprite(scoreText.x - 6, 0).makeGraphic(1, 66, 0xFF000000);
-		scoreBG.alpha = 0.6;
-		add(scoreBG);
+		// 상단 검은 창 UI
+		bdayBox = new FlxSprite(0, 12).makeGraphic(FlxG.width, 108, 0xFF000000);
+		bdayBox.scrollFactor.set();
+		bdayBox.alpha = 0;
+		add(bdayBox);
 
-		diffText = new FlxText(scoreText.x, scoreText.y + 36, 0, "", 24);
-		diffText.font = scoreText.font;
-		add(diffText);
+		bdayPrompt = new FlxText(0, 22, FlxG.width, '비밀코드를 입력하십시오...', 24);
+		bdayPrompt.setFormat(Paths.font('NotoSansKR-Medium.otf'), 24, 0xFFFF7018, CENTER);
+		bdayPrompt.scrollFactor.set();
+		bdayPrompt.alpha = 0;
+		add(bdayPrompt);
 
-		add(scoreText);
+		bdayInput = new FlxText(0, 64, FlxG.width, '', 32);
+		bdayInput.setFormat(Paths.font('vcr.ttf'), 32, 0xFFFFDD88, CENTER);
+		bdayInput.scrollFactor.set();
+		bdayInput.alpha = 0;
+		add(bdayInput);
 
-		missingTextBG = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, FlxColor.BLACK);
-		missingTextBG.alpha = 0.6;
-		missingTextBG.visible = false;
-		add(missingTextBG);
+		// 커스텀 3x4 숫자패드 생성
+		buildNumpad();
 
-		missingText = new FlxText(50, 0, FlxG.width - 100, '', 24);
-		missingText.setFormat(Paths.font("vcr.ttf"), 24, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
-		missingText.scrollFactor.set();
-		missingText.visible = false;
-		add(missingText);
+		changeItem();
 
-		if (curSelected >= songs.length)
-			curSelected = 0;
-		bg.color = songs[curSelected].color;
-		intendedColor = bg.color;
-		lerpSelected = curSelected;
+		#if ACHIEVEMENTS_ALLOWED
+		var leDate = Date.now();
+		if (leDate.getDay() == 5 && leDate.getHours() >= 18)
+			Achievements.unlock('friday_night_play');
 
-		curDifficulty = Math.round(Math.max(0, Difficulty.defaultList.indexOf(lastDifficultyName)));
-
-		final space:String = (controls.mobileC) ? "X" : "SPACE";
-		final control:String = (controls.mobileC) ? "C" : "CTRL";
-		final reset:String = (controls.mobileC) ? "Y" : "RESET";
-
-		var leText:String = Language.getPhrase('freeplay.psych.tip', Language.getPhrase('freeplay_tip',
-			'Press {1} to listen to the Song / Press {2} to open the Gameplay Changers Menu / Press {3} to Reset your Score and Accuracy.'),
-			[space, control, reset]);
-		#if (MODS_ALLOWED && sys && !mobile)
-		leText += Language.getPhrase('freeplay.psych.desktop_mod_tip', ' / F5 reloads mods / drop a mod folder to import it.');
+		#if MODS_ALLOWED
+		Achievements.reloadList();
 		#end
-		bottomString = leText;
+		#end
 
-		var size:Int = 16;
-		bottomText = new FlxText(5, 0, FlxG.width - 10, leText, size);
-		bottomText.setFormat(Paths.font("vcr.ttf"), size, FlxColor.WHITE, CENTER);
-		bottomText.wordWrap = true;
-		bottomText.alignment = CENTER;
-		bottomText.scrollFactor.set();
+		#if TOUCH_CONTROLS_ALLOWED
+		addTouchPad('LEFT_FULL', 'A_B_E');
+		#end
 
-		var padding:Int = 8;
-		bottomBG = new FlxSprite(0, 0).makeGraphic(FlxG.width, Std.int(bottomText.height + padding), 0xFF000000);
-		bottomBG.alpha = 0.6;
-		bottomBG.y = FlxG.height - bottomBG.height;
-		bottomText.y = bottomBG.y + (bottomBG.height - bottomText.height) / 2;
-		add(bottomBG);
-		add(bottomText);
-
-		player = new MusicPlayerPsych(this);
-		add(player);
-
-		changeSelection();
-		updateTexts();
-
-		addTouchPad('LEFT_FULL', 'A_B_C_X_Y_Z');
-		addTouchPadCamera();
-		if (touchPad != null)
-			touchPad.updateTrackedButtons();
-		freeplayTouchInputBlockTime = 0.12;
 		super.create();
 
-		#if (MODS_ALLOWED && sys && !mobile)
-		FlxG.stage.window.onDropFile.add(onDropFile);
-		#end
+		FlxG.camera.follow(camFollow, null, 0.06);
 	}
 
-	override function closeSubState()
+	function buildNumpad():Void
 	{
-		changeSelection(0, false);
-		persistentUpdate = true;
-		super.closeSubState();
-		removeTouchPad();
-		addTouchPad('LEFT_FULL', 'A_B_C_X_Y_Z');
-		addTouchPadCamera();
-		if (touchPad != null)
-			touchPad.updateTrackedButtons();
-		freeplayTouchInputBlockTime = 0.12;
-	}
+		numpadGroup = new FlxTypedGroup<FlxSprite>();
+		numpadBtns = [];
 
-	inline function touchActionReleased(button:Dynamic):Bool
-	{
-		return freeplayTouchInputBlockTime <= 0 && button != null && button.justReleased;
-	}
+		var panelW:Float = 340;
+		var panelH:Float = 270;
+		var px:Float = (FlxG.width - panelW) / 2;
+		var py:Float = 140;
 
-	public function addSong(songName:String, weekNum:Int, songCharacter:String, color:Int)
-	{
-		songs.push(new SongMetadataPsych(songName, weekNum, songCharacter, color));
-	}
+		var bg:FlxSprite = new FlxSprite(px, py).makeGraphic(Std.int(panelW), Std.int(panelH), 0xEE0C0E14);
+		bg.scrollFactor.set();
+		numpadGroup.add(bg);
 
-	function weekIsLocked(name:String):Bool
-	{
-		var leWeek:WeekData = WeekData.weeksLoaded.get(name);
-		return (!leWeek.startUnlocked
-			&& leWeek.weekBefore.length > 0
-			&& (!StoryMenuState.weekCompleted.exists(leWeek.weekBefore) || !StoryMenuState.weekCompleted.get(leWeek.weekBefore)));
-	}
+		var topBar:FlxSprite = new FlxSprite(px, py).makeGraphic(Std.int(panelW), 4, 0xFFFF7018);
+		topBar.scrollFactor.set();
+		numpadGroup.add(topBar);
 
-	static function isFlagSet(value:Dynamic):Bool
-	{
-		if (value == null || !Std.isOfType(value, Bool)) return false;
-		return (value == true);
-	}
+		var btnW:Float = 96;
+		var btnH:Float = 52;
+		var gapX:Float = 10;
+		var gapY:Float = 8;
+		var gridX:Float = px + 16;
+		var gridY:Float = py + 18;
 
-	static function isHiddenSongUnlocked():Bool
-	{
-		var save:Dynamic = FlxG.save.data;
-		if (isFlagSet(save.otakuSignalCleared) || isFlagSet(save.midnightSignalUnlocked)) return true;
-
-		return (StoryMenuState.weekCompleted.exists(HIDDEN_SONG_UNLOCK_WEEK) && StoryMenuState.weekCompleted.get(HIDDEN_SONG_UNLOCK_WEEK) == true);
-	}
-
-	static function normalizeSongName(name:String):String
-	{
-		if (name == null) return '';
-		var lower:String = StringTools.trim(name.toLowerCase());
-		var normalized:String = nonAlnumPattern.replace(lower, '');
-		return normalized.length > 0 ? normalized : lower;
-	}
-
-	static function isHiddenSong(songName:String):Bool
-		return normalizeSongName(songName) == normalizeSongName(HIDDEN_SONG_NAME);
-
-	function isSongAlreadyListed(songName:String):Bool
-	{
-		var wanted:String = normalizeSongName(songName);
-		for (entry in songs)
-			if (normalizeSongName(entry.songName) == wanted) return true;
-		return false;
-	}
-
-	static function findWeekWithSong(songName:String):Int
-	{
-		var wanted:String = normalizeSongName(songName);
-		for (i in 0...WeekData.weeksList.length)
+		for (i in 0...numpadLabels.length)
 		{
-			var leWeek:WeekData = WeekData.weeksLoaded.get(WeekData.weeksList[i]);
-			if (leWeek == null || leWeek.songs == null) continue;
-			for (song in leWeek.songs)
-				if (normalizeSongName(Std.string(song[0])) == wanted) return i;
+			var col:Int = i % 3;
+			var row:Int = Math.floor(i / 3);
+			var bx:Float = gridX + col * (btnW + gapX);
+			var by:Float = gridY + row * (btnH + gapY);
+
+			var label:String = numpadLabels[i];
+			var btnColor:Int = 0xFF242736;
+			if (label == '지움') btnColor = 0xFF4A3322;
+			else if (label == '닫기') btnColor = 0xFF5A2222;
+
+			var btnBg:FlxSprite = new FlxSprite(bx, by).makeGraphic(Std.int(btnW), Std.int(btnH), btnColor);
+			btnBg.scrollFactor.set();
+			numpadGroup.add(btnBg);
+			numpadBtns.push(btnBg);
+
+			var btnTxt:FlxText = new FlxText(bx, by + 12, btnW, label, 22);
+			btnTxt.setFormat(Paths.font('NotoSansKR-Medium.otf'), 22, FlxColor.WHITE, CENTER);
+			btnTxt.scrollFactor.set();
+			numpadGroup.add(btnTxt);
 		}
-		return -1;
+
+		numpadGroup.visible = false;
+		add(numpadGroup);
 	}
 
-	var instPlaying:Int = -1;
+	function openNumpad():Void
+	{
+		isNumpadOpen = true;
+		secretTyped = '';
+		if (bdayInput != null) bdayInput.text = '';
+		fadeSecretUI(1, 0.12);
+		numpadGroup.visible = true;
+		FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
+	}
 
-	public static var vocals:FlxSound = null;
-	public static var opponentVocals:FlxSound = null;
+	function closeNumpad():Void
+	{
+		isNumpadOpen = false;
+		secretTyped = '';
+		if (bdayInput != null) bdayInput.text = '';
+		fadeSecretUI(0, 0.15);
+		numpadGroup.visible = false;
+		FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
+	}
 
-	var holdTime:Float = 0;
+	function handleNumpadTap(label:String):Void
+	{
+		if (label == '닫기')
+		{
+			closeNumpad();
+			return;
+		}
+		if (label == '지움')
+		{
+			if (secretTyped.length > 0)
+			{
+				secretTyped = secretTyped.substr(0, secretTyped.length - 1);
+				if (bdayInput != null) bdayInput.text = secretTyped;
+				FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
+			}
+			return;
+		}
+		handleSecretDigit(label);
+	}
 
-	var stopMusicPlay:Bool = false;
+	function createMenuItem(name:String, x:Float, y:Float):FlxSprite
+	{
+		var menuItem:FlxSprite = new FlxSprite(x, y);
+		menuItem.frames = Paths.getSparrowAtlas('mainmenu/menu_' + name);
+		menuItem.animation.addByPrefix('idle', name + " idle", 24, true);
+		menuItem.animation.addByPrefix('selected', name + " selected", 24, true);
+		menuItem.animation.play('idle');
+		menuItem.updateHitbox();
+
+		menuItem.antialiasing = ClientPrefs.data.antialiasing;
+		menuItem.scrollFactor.set();
+		menuItems.add(menuItem);
+		return menuItem;
+	}
+
+	var selectedSomethin:Bool = false;
+	var timeNotMoving:Float = 0;
 
 	override function update(elapsed:Float)
 	{
-		#if (MODS_ALLOWED && sys && !mobile)
-		if (modImportOverlay != null)
+		if (FlxG.sound.music.volume < 0.8)
+			FlxG.sound.music.volume = Math.min(FlxG.sound.music.volume + 0.5 * elapsed, 0.8);
+
+		if (!selectedSomethin && !secretOn)
 		{
-			super.update(elapsed);
-			updateModImport();
-			return;
-		}
-		#end
-		if (freeplayTouchInputBlockTime > 0)
-			freeplayTouchInputBlockTime -= elapsed;
-
-		if (songs.length < 1)
-			return;
-
-		if (FlxG.sound.music != null && FlxG.sound.music.volume < 0.7)
-			FlxG.sound.music.volume += 0.5 * elapsed;
-
-		lerpScore = Math.floor(FlxMath.lerp(intendedScore, lerpScore, Math.exp(-elapsed * 24)));
-		lerpRating = FlxMath.lerp(intendedRating, lerpRating, Math.exp(-elapsed * 12));
-
-		if (Math.abs(lerpScore - intendedScore) <= 10)
-			lerpScore = intendedScore;
-		if (Math.abs(lerpRating - intendedRating) <= 0.01)
-			lerpRating = intendedRating;
-
-		var shiftMult:Int = 1;
-		if ((FlxG.keys.pressed.SHIFT || touchPad.buttonZ.justPressed) && !player.playingMusic)
-			shiftMult = 3;
-
-		if (!player.playingMusic)
-		{
-			#if (MODS_ALLOWED && sys && !mobile)
-			if (FlxG.keys.justPressed.F5)
+			// 키보드 숫자 입력 지원
+			var k:Int = FlxG.keys.firstJustPressed();
+			if (k >= 48 && k <= 57)
+				handleSecretDigit(Std.string(k - 48));
+			else if (k >= 96 && k <= 105)
+				handleSecretDigit(Std.string(k - 96));
+			else if (k == 8 && secretTyped.length > 0)
 			{
-				reloadModsFromFreeplay();
-				return;
+				secretTyped = secretTyped.substr(0, secretTyped.length - 1);
+				if (bdayInput != null) bdayInput.text = secretTyped;
+				if (secretTyped.length == 0 && !isNumpadOpen) fadeSecretUI(0, 0.2);
+			}
+
+			// 터치 / 마우스 클릭 처리 (숫자패드 열기 및 버튼 터치)
+			var justTapped:Bool = FlxG.mouse.justPressed;
+			var tapX:Float = FlxG.mouse.x;
+			var tapY:Float = FlxG.mouse.y;
+
+			#if mobile
+			for (t in FlxG.touches.list)
+			{
+				if (t.justPressed)
+				{
+					justTapped = true;
+					tapX = t.x;
+					tapY = t.y;
+					break;
+				}
 			}
 			#end
 
-			scoreText.text = Language.getPhrase('freeplay.score.personal_best', 'PERSONAL BEST: {1} ({2})',
-				[lerpScore, AccuracyTools.format(lerpRating)]);
-			positionHighscore();
-
-			if (songs.length > 1)
+			if (justTapped)
 			{
-				if (FlxG.keys.justPressed.HOME)
+				if (!isNumpadOpen)
 				{
-					curSelected = 0;
-					changeSelection();
-					holdTime = 0;
+					if (tapY < 140)
+					{
+						openNumpad();
+						super.update(elapsed);
+						return;
+					}
 				}
-				else if (FlxG.keys.justPressed.END)
+				else
 				{
-					curSelected = songs.length - 1;
-					changeSelection();
-					holdTime = 0;
-				}
-				if (controls.UI_UP_P || touchPad.buttonUp.justPressed)
-				{
-					changeSelection(-shiftMult);
-					holdTime = 0;
-				}
-				if (controls.UI_DOWN_P || touchPad.buttonDown.justPressed)
-				{
-					changeSelection(shiftMult);
-					holdTime = 0;
-				}
-
-				if (controls.UI_DOWN || controls.UI_UP || touchPad.buttonUp.pressed || touchPad.buttonDown.pressed)
-				{
-					var checkLastHold:Int = Math.floor((holdTime - 0.5) * 10);
-					holdTime += elapsed;
-					var checkNewHold:Int = Math.floor((holdTime - 0.5) * 10);
-
-					if (holdTime > 0.5 && checkNewHold - checkLastHold > 0)
-						changeSelection((checkNewHold - checkLastHold) * ((controls.UI_UP || touchPad.buttonUp.pressed) ? -shiftMult : shiftMult));
-				}
-
-				if (FlxG.mouse.wheel != 0)
-				{
-					FlxG.sound.play(Paths.sound('scrollMenu'), 0.2);
-					changeSelection(-shiftMult * FlxG.mouse.wheel, false);
-				}
-			}
-
-			if (controls.UI_LEFT_P || touchPad.buttonLeft.justPressed)
-			{
-				changeDiff(-1);
-				_updateSongLastDifficulty();
-			}
-			else if (controls.UI_RIGHT_P || touchPad.buttonRight.justPressed)
-			{
-				changeDiff(1);
-				_updateSongLastDifficulty();
-			}
-		}
-
-		if (controls.BACK || touchPad.buttonB.justPressed #if android || FlxG.android.justReleased.BACK #end)
-		{
-			if (player.playingMusic)
-			{
-				FlxG.sound.music.stop();
-				destroyFreeplayVocals();
-				FlxG.sound.music.volume = 0;
-				instPlaying = -1;
-
-				player.playingMusic = false;
-				player.switchPlayMusic();
-
-				FlxG.sound.playMusic(Paths.music('freakyMenu'), 0);
-				FlxTween.tween(FlxG.sound.music, {volume: 1}, 1);
-			}
-			else
-			{
-				persistentUpdate = false;
-				FlxG.sound.play(Paths.sound('cancelMenu'));
-				MusicBeatState.switchState(MainMenuStateSelector.create());
-			}
-		}
-
-		if ((FlxG.keys.justPressed.CONTROL || touchPad.buttonC.justPressed) && !player.playingMusic)
-		{
-			persistentUpdate = false;
-			openSubState(backend.ScriptableSubstate.tryCreate('options.GameplayChangersSubstate', new GameplayChangersSubstate()));
-			removeTouchPad();
-		}
-		else if (FlxG.keys.justPressed.SPACE || touchPad.buttonX.justPressed)
-		{
-			if (instPlaying != curSelected && !player.playingMusic)
-			{
-				destroyFreeplayVocals();
-				FlxG.sound.music.volume = 0;
-
-				Mods.currentModDirectory = songs[curSelected].folder;
-				var poop:String = Highscore.formatSong(songs[curSelected].songName.toLowerCase(), curDifficulty);
-				if (!loadChartWithChecker(poop, songs[curSelected].songName.toLowerCase()))
-				{
-					updateTexts(elapsed);
+					for (i in 0...numpadBtns.length)
+					{
+						var b:FlxSprite = numpadBtns[i];
+						if (tapX >= b.x && tapX <= b.x + b.width && tapY >= b.y && tapY <= b.y + b.height)
+						{
+							handleNumpadTap(numpadLabels[i]);
+							break;
+						}
+					}
 					super.update(elapsed);
 					return;
 				}
-				if (PlayState.SONG.needsVoices)
-				{
-					vocals = new FlxSound();
-					try
-					{
-						var playerVocals:String = getVocalFromCharacter(PlayState.SONG.player1);
-						var loadedVocals = Paths.chartVoices(PlayState.SONG, true, (playerVocals != null && playerVocals.length > 0) ? playerVocals : 'Player');
-						if (loadedVocals == null && PlayState.SONG.playerVocalsSuffix == null)
-							loadedVocals = Paths.voices(PlayState.SONG.song);
-
-						if (loadedVocals != null && loadedVocals.length > 0)
-						{
-							vocals.load(loadedVocals);
-							FlxG.sound.list.add(vocals);
-							vocals.persist = vocals.looped = true;
-							vocals.volume = 0.8;
-							vocals.play();
-							vocals.pause();
-						}
-						else
-							vocals = FlxDestroyUtil.destroy(vocals);
-					}
-					catch (e:Dynamic)
-					{
-						vocals = FlxDestroyUtil.destroy(vocals);
-					}
-
-					opponentVocals = new FlxSound();
-					try
-					{
-						var oppVocals:String = getVocalFromCharacter(PlayState.SONG.player2);
-						var loadedVocals = Paths.chartVoices(PlayState.SONG, false, (oppVocals != null && oppVocals.length > 0) ? oppVocals : 'Opponent');
-
-						if (loadedVocals != null && loadedVocals.length > 0)
-						{
-							opponentVocals.load(loadedVocals);
-							FlxG.sound.list.add(opponentVocals);
-							opponentVocals.persist = opponentVocals.looped = true;
-							opponentVocals.volume = 0.8;
-							opponentVocals.play();
-							opponentVocals.pause();
-						}
-						else
-							opponentVocals = FlxDestroyUtil.destroy(opponentVocals);
-					}
-					catch (e:Dynamic)
-					{
-						opponentVocals = FlxDestroyUtil.destroy(opponentVocals);
-					}
-				}
-
-				FlxG.sound.playMusic(Paths.chartInst(PlayState.SONG), 0.8);
-				FlxG.sound.music.pause();
-				instPlaying = curSelected;
-
-				player.playingMusic = true;
-				player.curTime = 0;
-				player.switchPlayMusic();
-				player.pauseOrResume(true);
 			}
-			else if (instPlaying == curSelected && player.playingMusic)
-			{
-				player.pauseOrResume(!player.playing);
-			}
-		}
-		else if ((controls.ACCEPT || touchPad.buttonA.justPressed) && !player.playingMusic)
-		{
-			persistentUpdate = false;
 
-			var songLowercase:String = Paths.formatToSongPath(songs[curSelected].songName);
-			var poop:String = Highscore.formatSong(songLowercase, curDifficulty);
-
-			if (!loadChartWithChecker(poop, songLowercase))
+			if (isNumpadOpen)
 			{
-				persistentUpdate = true;
-				updateTexts(elapsed);
+				if (controls.BACK) closeNumpad();
 				super.update(elapsed);
 				return;
 			}
-			PlayState.isStoryMode = false;
-			PlayState.storyDifficulty = curDifficulty;
-			trace('CURRENT WEEK: ' + WeekData.getWeekFileName());
-			@:privateAccess
-			if (PlayState._lastLoadedModDirectory != Mods.currentModDirectory)
-			{
-				trace('CHANGED MOD DIRECTORY, RELOADING STUFF');
-				Paths.freeGraphicsFromMemory();
-			}
-			LoadingState.returnState = FreeplayStateSelector.create();
-			LoadingState.prepareToSong();
-			LoadingState.loadAndSwitchState(new PlayState());
-			#if !SHOW_LOADING_SCREEN FlxG.sound.music.stop(); #end
-			stopMusicPlay = true;
 
-			destroyFreeplayVocals();
-			#if (MODS_ALLOWED && DISCORD_ALLOWED)
-			DiscordClient.loadModRPC();
+			if (controls.UI_UP_P)
+				changeItem(-1);
+
+			if (controls.UI_DOWN_P)
+				changeItem(1);
+
+			var allowMouse:Bool = allowMouse;
+			if (allowMouse && ((FlxG.mouse.deltaScreenX != 0 && FlxG.mouse.deltaScreenY != 0) || FlxG.mouse.justPressed))
+			{
+				allowMouse = false;
+				FlxG.mouse.visible = true;
+				timeNotMoving = 0;
+
+				var selectedItem:FlxSprite;
+				switch(curColumn)
+				{
+					case CENTER:
+						selectedItem = menuItems.members[curSelected];
+					case LEFT:
+						selectedItem = leftItem;
+					case RIGHT:
+						selectedItem = rightItem;
+				}
+
+				if (leftOption != null && FlxG.mouse.overlaps(leftItem))
+				{
+					allowMouse = true;
+					if (selectedItem != leftItem)
+					{
+						curColumn = LEFT;
+						changeItem();
+					}
+				}
+				else if (rightOption != null && FlxG.mouse.overlaps(rightItem))
+				{
+					allowMouse = true;
+					if (selectedItem != rightItem)
+					{
+						curColumn = RIGHT;
+						changeItem();
+					}
+				}
+				else
+				{
+					var dist:Float = -1;
+					var distItem:Int = -1;
+					for (i in 0...optionShit.length)
+					{
+						var memb:FlxSprite = menuItems.members[i];
+						if (FlxG.mouse.overlaps(memb))
+						{
+							var distance:Float = Math.sqrt(Math.pow(memb.getGraphicMidpoint().x - FlxG.mouse.screenX, 2) + Math.pow(memb.getGraphicMidpoint().y - FlxG.mouse.screenY, 2));
+							if (dist < 0 || distance < dist)
+							{
+								dist = distance;
+								distItem = i;
+								allowMouse = true;
+							}
+						}
+					}
+
+					if (distItem != -1 && selectedItem != menuItems.members[distItem])
+					{
+						curColumn = CENTER;
+						curSelected = distItem;
+						changeItem();
+					}
+				}
+			}
+			else
+			{
+				timeNotMoving += elapsed;
+				if (timeNotMoving > 2) FlxG.mouse.visible = false;
+			}
+
+			switch(curColumn)
+			{
+				case CENTER:
+					if (controls.UI_LEFT_P && leftOption != null)
+					{
+						curColumn = LEFT;
+						changeItem();
+					}
+					else if (controls.UI_RIGHT_P && rightOption != null)
+					{
+						curColumn = RIGHT;
+						changeItem();
+					}
+
+				case LEFT:
+					if (controls.UI_RIGHT_P)
+					{
+						curColumn = CENTER;
+						changeItem();
+					}
+
+				case RIGHT:
+					if (controls.UI_LEFT_P)
+					{
+						curColumn = CENTER;
+						changeItem();
+					}
+			}
+
+			if (controls.BACK)
+			{
+				selectedSomethin = true;
+				FlxG.mouse.visible = false;
+				FlxG.sound.play(Paths.sound('cancelMenu'));
+				MusicBeatState.switchState(new TitleState());
+			}
+
+			if (controls.ACCEPT || (FlxG.mouse.justPressed && allowMouse && FlxG.mouse.y >= 140))
+			{
+				FlxG.sound.play(Paths.sound('confirmMenu'));
+				selectedSomethin = true;
+				FlxG.mouse.visible = false;
+				fadeSecretUI(0, 0.1);
+
+				if (ClientPrefs.data.flashing)
+					FlxFlicker.flicker(magenta, 1.1, 0.15, false);
+
+				var item:FlxSprite;
+				var option:String;
+				switch(curColumn)
+				{
+					case CENTER:
+						option = optionShit[curSelected];
+						item = menuItems.members[curSelected];
+
+					case LEFT:
+						option = leftOption;
+						item = leftItem;
+
+					case RIGHT:
+						option = rightOption;
+						item = rightItem;
+				}
+
+				FlxFlicker.flicker(item, 1, 0.06, false, false, function(flick:FlxFlicker)
+				{
+					switch (option)
+					{
+						case 'story_mode':
+							MusicBeatState.switchState(new StoryMenuState());
+						case 'freeplay':
+							MusicBeatState.switchState(new FreeplayState());
+
+						#if MODS_ALLOWED
+						case 'mods':
+							MusicBeatState.switchState(new ModsMenuState());
+						#end
+
+						#if ACHIEVEMENTS_ALLOWED
+						case 'achievements':
+							MusicBeatState.switchState(new AchievementsMenuState());
+						#end
+
+						case 'credits':
+							MusicBeatState.switchState(new CreditsState());
+						case 'options':
+							MusicBeatState.switchState(new OptionsState());
+							OptionsState.onPlayState = false;
+							if (PlayState.SONG != null)
+							{
+								PlayState.SONG.arrowSkin = null;
+								PlayState.SONG.splashSkin = null;
+								PlayState.stageUI = 'normal';
+							}
+					}
+				});
+
+				for (memb in menuItems)
+				{
+					if (memb == item)
+						continue;
+
+					FlxTween.tween(memb, {alpha: 0}, 0.4, {ease: FlxEase.quadOut});
+				}
+			}
+			#if desktop
+			if (controls.justPressed('debug_1') #if TOUCH_CONTROLS_ALLOWED || touchPad.buttonE.justPressed #end)
+			{
+				selectedSomethin = true;
+				FlxG.mouse.visible = false;
+				MusicBeatState.switchState(new MasterEditorMenu());
+			}
 			#end
 		}
-		else if ((controls.RESET || touchPad.buttonY.justPressed) && !player.playingMusic)
-		{
-			persistentUpdate = false;
-			openSubState(new ResetScoreSubState(songs[curSelected].songName, curDifficulty, songs[curSelected].songCharacter));
-			removeTouchPad();
-			FlxG.sound.play(Paths.sound('scrollMenu'));
-		}
 
-		updateTexts(elapsed);
 		super.update(elapsed);
 	}
 
-	function loadChartWithChecker(chartName:String, songFolder:String):Bool
+	function fadeSecretUI(targetAlpha:Float, duration:Float):Void
 	{
-		var checkerStarted:Float = Timer.stamp();
-		var report:SongCheckReport = SongChecker.inspectRequest(chartName, songFolder);
-		if (!report.hasErrors)
+		if (bdayBox != null)
 		{
-			try
-			{
-				var song = Song.loadFromJson(chartName, songFolder);
-				SongChecker.inspectSong(report, song);
-			}
-			catch (e:Dynamic)
-			{
-				report.add(SongCheckSeverity.ERROR, 'chart-load-exception',
-					Language.getPhrase('freeplay.errors.chart_load_exception', 'Unexpected error while loading the chart: {1}', [Std.string(e)]), report.chartPath);
-			}
+			FlxTween.cancelTweensOf(bdayBox);
+			if (duration <= 0) bdayBox.alpha = targetAlpha * 0.85;
+			else FlxTween.tween(bdayBox, {alpha: targetAlpha * 0.85}, duration);
 		}
-		SongLoadMetrics.recordChecker((Timer.stamp() - checkerStarted) * 1000 - SongLoadMetrics.chartMs);
-
-		if (report.hasErrors)
+		if (bdayPrompt != null)
 		{
-			PlayState.SONG = null;
-			missingText.text = report.displayText();
-			missingText.screenCenter(Y);
-			missingText.visible = true;
-			missingTextBG.visible = true;
-			FlxG.sound.play(Paths.sound('cancelMenu'));
-			trace(report.displayText(100));
-			return false;
+			FlxTween.cancelTweensOf(bdayPrompt);
+			if (duration <= 0) bdayPrompt.alpha = targetAlpha;
+			else FlxTween.tween(bdayPrompt, {alpha: targetAlpha}, duration);
 		}
-
-		if (report.issues.length > 0)
-			trace(report.displayText(100));
-		return true;
-	}
-
-	function getVocalFromCharacter(char:String)
-	{
-		try
+		if (bdayInput != null)
 		{
-			var path:String = Paths.getPath('characters/$char.json', TEXT);
-			#if MODS_ALLOWED
-			var character:Dynamic = Json.parse(File.getContent(path));
-			#else
-			var character:Dynamic = Json.parse(Assets.getText(path));
-			#end
-			return character.vocals_file;
-		}
-		catch (e:Dynamic)
-		{
-		}
-		return null;
-	}
-
-	public static function destroyFreeplayVocals()
-	{
-		if (vocals != null)
-			vocals.stop();
-		vocals = FlxDestroyUtil.destroy(vocals);
-
-		if (opponentVocals != null)
-			opponentVocals.stop();
-		opponentVocals = FlxDestroyUtil.destroy(opponentVocals);
-	}
-
-	function changeDiff(change:Int = 0)
-	{
-		if (player.playingMusic)
-			return;
-
-		curDifficulty = FlxMath.wrap(curDifficulty + change, 0, Difficulty.list.length - 1);
-		#if !switch
-		intendedScore = Highscore.getScore(songs[curSelected].songName, curDifficulty);
-		intendedRating = Highscore.getRating(songs[curSelected].songName, curDifficulty);
-		#end
-
-		lastDifficultyName = Difficulty.getString(curDifficulty, false);
-		var displayDiff:String = Difficulty.getString(curDifficulty);
-		if (Difficulty.list.length > 1)
-			diffText.text = '< ' + displayDiff.toUpperCase() + ' >';
-		else
-			diffText.text = displayDiff.toUpperCase();
-
-		positionHighscore();
-		missingText.visible = false;
-		missingTextBG.visible = false;
-	}
-
-	function getTouchSongAt(x:Float, y:Float):Int
-	{
-		for (index => item in grpSongs.members)
-			if (item != null && item.visible && x >= 0 && x <= FlxG.width
-				&& y >= item.y - 16 && y <= item.y + Math.max(item.height, 64) + 16)
-				return index;
-		return TouchScrollHandler.NO_TARGET;
-	}
-
-	function changeSelection(change:Int = 0, playSound:Bool = true)
-	{
-		if (player.playingMusic)
-			return;
-
-		curSelected = FlxMath.wrap(curSelected + change, 0, songs.length - 1);
-		_updateSongLastDifficulty();
-		if (playSound)
-			FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
-
-		var newColor:Int = songs[curSelected].color;
-		if (newColor != intendedColor)
-		{
-			intendedColor = newColor;
-			FlxTween.cancelTweensOf(bg);
-			FlxTween.color(bg, 1, bg.color, intendedColor);
-		}
-
-		for (num => item in grpSongs.members)
-		{
-			var icon:HealthIcon = iconArray[num];
-			item.alpha = 0.6;
-			icon.alpha = 0.6;
-			if (item.targetY == curSelected)
-			{
-				item.alpha = 1;
-				icon.alpha = 1;
-			}
-		}
-
-		Mods.currentModDirectory = songs[curSelected].folder;
-		PlayState.storyWeek = songs[curSelected].week;
-		Difficulty.loadForSong(songs[curSelected].songName);
-
-		var savedDiff:String = songs[curSelected].lastDifficulty;
-		var lastDiff:Int = Difficulty.list.indexOf(lastDifficultyName);
-		if (savedDiff != null && Difficulty.list.contains(savedDiff))
-			curDifficulty = Math.round(Math.max(0, Difficulty.list.indexOf(savedDiff)));
-		else if (lastDiff > -1)
-			curDifficulty = lastDiff;
-		else if (Difficulty.list.contains(Difficulty.getDefault()))
-			curDifficulty = Math.round(Math.max(0, Difficulty.defaultList.indexOf(Difficulty.getDefault())));
-		else
-			curDifficulty = 0;
-
-		changeDiff();
-		_updateSongLastDifficulty();
-	}
-
-	inline private function _updateSongLastDifficulty()
-		songs[curSelected].lastDifficulty = Difficulty.getString(curDifficulty, false);
-
-	private function positionHighscore()
-	{
-		scoreText.x = FlxG.width - scoreText.width - 6;
-		scoreBG.scale.x = FlxG.width - scoreText.x + 6;
-		scoreBG.x = FlxG.width - (scoreBG.scale.x / 2);
-		diffText.x = Std.int(scoreBG.x + (scoreBG.width / 2));
-		diffText.x -= diffText.width / 2;
-	}
-
-	var _drawDistance:Int = 4;
-	var _lastVisibles:Array<Int> = [];
-
-	public function updateTexts(elapsed:Float = 0.0)
-	{
-		lerpSelected = FlxMath.lerp(curSelected, lerpSelected, Math.exp(-elapsed * 9.6));
-		var min:Int = Math.round(Math.max(0, Math.min(songs.length, lerpSelected - _drawDistance)));
-		var max:Int = Math.round(Math.max(0, Math.min(songs.length, lerpSelected + _drawDistance)));
-		for (i in _lastVisibles)
-		{
-			if (i < min || i >= max)
-			{
-				grpSongs.members[i].visible = grpSongs.members[i].active = false;
-				iconArray[i].visible = iconArray[i].active = false;
-			}
-		}
-		_lastVisibles.resize(0);
-
-		for (i in min...max)
-		{
-			var item:Alphabet = grpSongs.members[i];
-			if (!item.visible || !item.active)
-				item.visible = item.active = true;
-			item.x = ((item.targetY - lerpSelected) * item.distancePerItem.x) + item.startPosition.x;
-			item.y = ((item.targetY - lerpSelected) * 1.3 * item.distancePerItem.y) + item.startPosition.y;
-
-			var icon:HealthIcon = iconArray[i];
-			if (!icon.visible || !icon.active)
-				icon.visible = icon.active = true;
-			_lastVisibles.push(i);
+			FlxTween.cancelTweensOf(bdayInput);
+			if (duration <= 0) bdayInput.alpha = targetAlpha;
+			else FlxTween.tween(bdayInput, {alpha: targetAlpha}, duration);
 		}
 	}
 
-	#if (MODS_ALLOWED && sys && !mobile)
-	function reloadModsFromFreeplay():Void
+	function resetSecretInput():Void
 	{
+		secretTyped = '';
+		if (bdayInput != null) bdayInput.text = '';
+		FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
+		if (!isNumpadOpen) fadeSecretUI(0, 0.25);
+	}
+
+	function handleSecretDigit(digit:String):Void
+	{
+		if (selectedSomethin || secretOn) return;
+		secretTyped += digit;
+		if (secretTyped.length > 4) secretTyped = secretTyped.substr(secretTyped.length - 4);
+
+		if (bdayBox != null)
+		{
+			FlxTween.cancelTweensOf(bdayBox);
+			bdayBox.alpha = 0.85;
+		}
+		if (bdayPrompt != null)
+		{
+			FlxTween.cancelTweensOf(bdayPrompt);
+			bdayPrompt.alpha = 1;
+		}
+		if (bdayInput != null)
+		{
+			FlxTween.cancelTweensOf(bdayInput);
+			bdayInput.text = secretTyped;
+			bdayInput.alpha = 1;
+		}
+
+		FlxG.sound.play(Paths.sound('scrollMenu'), 0.45);
+		if (secretTyped == '0717') start0717Battle();
+		else if (secretTyped == '0913') startKaoruBirthday();
+		else if (secretTyped.length >= 4) resetSecretInput();
+	}
+
+	function start0717Battle():Void
+	{
+		secretOn = true;
+		secretTyped = '';
+		isNumpadOpen = false;
+		if (numpadGroup != null) numpadGroup.visible = false;
+		selectedSomethin = true;
+		allowMouse = false;
+		if (FlxG.sound.music != null) FlxG.sound.music.stop();
+		Mods.currentModDirectory = 'eva';
+		FlxG.save.data.oc0717Unlocked = true;
+		FlxG.save.flush();
+
+		var songLowercase:String = Paths.formatToSongPath('otaku-signal');
+		PlayState.SONG = Song.loadFromJson(songLowercase, songLowercase);
+		PlayState.isStoryMode = false;
+		PlayState.storyDifficulty = 0;
+		fadeSecretUI(0, 0.1);
+		FlxG.mouse.visible = false;
+		LoadingState.prepareToSong();
+		LoadingState.loadAndSwitchState(new PlayState());
+	}
+
+	function startKaoruBirthday():Void
+	{
+		secretOn = true;
+		secretTyped = '';
+		isNumpadOpen = false;
+		if (numpadGroup != null) numpadGroup.visible = false;
+		selectedSomethin = true;
+		allowMouse = false;
+		if (FlxG.sound.music != null) FlxG.sound.music.stop();
+		Mods.currentModDirectory = 'eva';
+
+		var songLowercase:String = Paths.formatToSongPath('Birthday Party');
+		PlayState.SONG = Song.loadFromJson(songLowercase, songLowercase);
+		PlayState.isStoryMode = false;
+		PlayState.storyDifficulty = 0;
+		fadeSecretUI(0, 0.1);
+		FlxG.mouse.visible = false;
+		LoadingState.prepareToSong();
+		LoadingState.loadAndSwitchState(new PlayState());
+	}
+
+	function changeItem(change:Int = 0)
+	{
+		if (change != 0) curColumn = CENTER;
+		curSelected = FlxMath.wrap(curSelected + change, 0, optionShit.length - 1);
 		FlxG.sound.play(Paths.sound('scrollMenu'));
-		#if HSCRIPT_ALLOWED
-		scripting.ScriptRegistry.dispose();
-		#end
-		Mods.updateModList();
-		WeekData.reloadWeekFiles(false);
-		Mods.loadTopMod();
-		persistentUpdate = false;
-		MusicBeatState.switchState(FreeplayStateSelector.create());
-	}
 
-	function updateModImport():Void
-	{
-		if (!modImportOverlay.finished)
-			return;
-		if (modImportOverlay.succeeded)
+		for (item in menuItems)
 		{
-			modImportOverlay = null;
-			reloadModsFromFreeplay();
-			return;
+			item.animation.play('idle');
+			item.centerOffsets();
 		}
-		if (controls.ACCEPT || controls.BACK)
+
+		var selectedItem:FlxSprite;
+		switch(curColumn)
 		{
-			remove(modImportOverlay, true);
-			modImportOverlay.destroy();
-			modImportOverlay = null;
+			case CENTER:
+				selectedItem = menuItems.members[curSelected];
+			case LEFT:
+				selectedItem = leftItem;
+			case RIGHT:
+				selectedItem = rightItem;
 		}
-	}
-
-	function importDroppedModFolder(path:String):Void
-	{
-		if (modImportOverlay != null || path == null || path.length < 1 || !FileSystem.exists(path) || !FileSystem.isDirectory(path))
-			return;
-
-		while (path.length > 1 && (path.endsWith('/') || path.endsWith('\\')))
-			path = path.substr(0, path.length - 1);
-		var folderName:String = Path.withoutDirectory(path);
-		if (folderName == null || folderName.length < 1)
-			return;
-
-		modImportOverlay = new ModImportOverlay(path, Paths.mods(folderName), folderName);
-		add(modImportOverlay);
-	}
-
-	function onDropFile(path:String):Void
-	{
-		if (modImportOverlay != null || (player != null && player.playingMusic))
-			return;
-		importDroppedModFolder(path);
-	}
-	#end
-
-	override function destroy():Void
-	{
-		#if (MODS_ALLOWED && sys && !mobile)
-		if (FlxG.stage != null && FlxG.stage.window != null)
-			FlxG.stage.window.onDropFile.remove(onDropFile);
-		#end
-
-		super.destroy();
-
-		FlxG.autoPause = ClientPrefs.data.autoPause;
-		if (!stopMusicPlay && (FlxG.sound.music == null || !FlxG.sound.music.playing))
-			FlxG.sound.playMusic(Paths.music('freakyMenu'));
+		selectedItem.animation.play('selected');
+		selectedItem.centerOffsets();
+		camFollow.y = selectedItem.getGraphicMidpoint().y;
 	}
 }
-
-class SongMetadataPsych
-{
-	public var songName:String = "";
-	public var week:Int = 0;
-	public var songCharacter:String = "";
-	public var color:Int = -7179779;
-	public var folder:String = "";
-	public var lastDifficulty:String = null;
-
-	public function new(song:String, week:Int, songCharacter:String, color:Int)
-	{
-		this.songName = song;
-		this.week = week;
-		this.songCharacter = songCharacter;
-		this.color = color;
-		this.folder = Mods.currentModDirectory;
-		if (this.folder == null)
-			this.folder = '';
-	}
-}
-
