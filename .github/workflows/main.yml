@@ -105,7 +105,7 @@ jobs:
           haxe-version: ${{ env.HAXE_VERSION }}
 
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: zulu
           java-version: "21"
@@ -147,9 +147,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/haxelib
-          key: ${{ runner.os }}-plus-haxelib-${{ hashFiles('setup/unish-lib.sh') }}
+          key: ${{ runner.os }}-plus-haxelib-v2-${{ hashFiles('setup/unish-lib.sh') }}
           restore-keys: |
-            ${{ runner.os }}-plus-haxelib-
+            ${{ runner.os }}-plus-haxelib-v2-
 
       - name: Install libraries
         if: steps.haxelib_cache.outputs.cache-hit != 'true'
